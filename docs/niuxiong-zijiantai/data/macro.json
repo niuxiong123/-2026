@@ -1,8 +1,8 @@
 {
   "data": {
     "pmi": {
-      "value": 49.3,
-      "asOf": "2026-10-01",
+      "value": 49.4,
+      "asOf": "2026-11-01",
       "src": "akshare·macro_china_pmi"
     },
     "m1_yoy": {
@@ -146,7 +146,7 @@
       "src": "推导(70城二手房同比)"
     }
   },
-  "generated_at": "2026-11-29 03:37:02",
+  "generated_at": "2026-11-30 04:04:26",
   "real_fields": [
     "hs300_pb_pct",
     "hs300_pe",
