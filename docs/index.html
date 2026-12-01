@@ -330,6 +330,58 @@
     }
     toggle.textContent=label(isOpen);
   });
+  /* ===== v2 A'-1~A'-5 + N：数据时刻语义 / 事件驱动 / 源站三通道取数链 ===== */
+  var SNAPSHOT_CHANNEL='inline';   // api-raw | api-json | raw | pages | inline | iframe
+  var SERVER_CHANNEL='inline';
+  var API_REMAINING=-1;            // GitHub core API 剩余配额，-1=未知
+  var DATA_ASOF='';                // 数据时刻（ISO），只来自快照 generated
+  var FETCHED_AT='';               // 读取时刻（ISO），浏览器时钟，仅用于展示"读取"
+  var RENDERED_ASOF='';            // 当前已渲染的数据时刻，message 仲裁用
+  var RENDERED_STATUS='';
+  var LAST_FETCH_AT=0, FETCH_INFLIGHT=null;
+  var CH_LABEL={
+    'api-raw':'GitHub API 源文件(60s)','api-json':'GitHub API JSON(60s)',
+    'raw':'raw.githubusercontent(300s)','pages':'Pages 部署产物(600s)',
+    'inline':'内置离线快照','iframe':'浏览器直连','live':'浏览器直连(腾讯/东财)'
+  };
+  /* 内置离线快照：仅保留首页 KPI 所需字段；数据时刻 2026-11-09，明确标注离线 */
+  var INLINE_ETF_SNAPSHOT={
+    generated:'2026-11-09T13:17:21.670+08:00',
+    dataDate:{month:'2026-10-30',week:'2026-11-06'},
+    summary:{total:40,monthBuy:1,weekBuy:6,reso:1,coldAvg:30,
+      resoList:[{code:'159121',name:'港股通汽车ETF',force:87,tier:'🔴 加重',
+        ladder:'现在建 40% · 再跌5%加30% · 再跌10%加30%'}]}
+  };
+  function isoMs(s){
+    var m=String(s||'').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    if(!m)return NaN;
+    return Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5]);
+  }
+  function toMs(s){
+    var t=Date.parse(String(s||''));
+    return isFinite(t)?t:isoMs(s);
+  }
+  function fmtData(iso){
+    var m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+    return m?(m[2]+'-'+m[3]+' '+m[4]+':'+m[5]):(String(iso||'').slice(0,16)||'—');
+  }
+  function fmtRead(iso){
+    var t=Date.parse(String(iso||''));
+    if(!isFinite(t))return '';
+    var d=new Date(t);
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')
+      +' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+  }
+  /* 相对年龄只是"距今多久"的提示，绝不写进"更新"字段 */
+  function ageText(iso){
+    var t=toMs(iso);
+    if(!isFinite(t))return '';
+    var d=Math.max(0,Date.now()-t);
+    var h=Math.floor(d/3600000);
+    if(h<1)return Math.max(1,Math.floor(d/60000))+' 分钟';
+    if(h<48)return h+' 小时';
+    return Math.floor(h/24)+' 天';
+  }
   function render(sum){
     strip.innerHTML=CARDS.map(function(c){
       var v=(sum[c.k]==null)?'—':sum[c.k];
@@ -338,13 +390,19 @@
         +'<div class="s">'+c.s+'</div><div class="go">↘ 下拉直达</div></div>';
     }).join('');
     var d=sum.dataDate||{};
-    var gen=String(sum.generated||'');
-    var gm=gen.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
-    var genTxt=gm?(gm[2]+'-'+gm[3]+' '+gm[4]+':'+gm[5]):(gen.slice(0,16)||'—');
-    var badge=(sum.status==='live')?'🟢 已直连实时行情':'🟢 服务端当日快照';
+    var gen=String(sum.generated||'');          // 只取数据时刻，不读取浏览器时钟
+    var genTxt=fmtData(gen);                    // "更新"字段 = 数据时刻
+    var age=ageText(gen);                       // 相对年龄，单独字段
+    var ch=CH_LABEL[sum.channel||SNAPSHOT_CHANNEL]||String(sum.channel||SNAPSHOT_CHANNEL||'—');
+    var badge=(sum.status==='live')?'🟢 浏览器直连（数据截至'+genTxt+'）'
+      :(sum.status==='inline')?'⚪ 内置离线快照（数据截至'+genTxt+'）'
+      :'🟢 服务端快照';
+    RENDERED_ASOF=gen;RENDERED_STATUS=sum.status||'';
     line.innerHTML='<b>'+badge+'</b> ｜ 月线 '+(d.month||'—')+' · 周线 '+(d.week||'—')
       +' ｜ 更新 '+genTxt
-      +'<br>每天下午自动刷新；<b style="color:#ffd166">★ 每周五 14:30 为重点扫描</b>（页面内自动重算）。数据仅供参考，不构成投资建议。';
+      +(age?' ｜ 约 '+age+'前':'')
+      +' ｜ 来源 '+ch
+      +'<br>打开或回到前台自动读取 GitHub 源文件；数据时刻见上方。若显示隔夜数据，可到 Actions 页点 Run workflow 立即刷新（约 2 分钟）。数据仅供参考，不构成投资建议。';
     var rl=sum.resoList||[];
     resoLine.innerHTML=rl.length
       ? '🎯 周+月共振（越跌越买）：'+rl.slice(0,3).map(function(r){
@@ -362,22 +420,114 @@
     {k:'reso',    l:'周月共振',      s:'周+月同时买入',       cls:'buy',   jump:'sec-reso'},
     {k:'coldAvg', l:'估值分位均值',  s:'越低越便宜',          cls:'',      jump:'sec-all', suffix:'%'}
   ];
+  /* A'-2 message 时间仲裁：旧 payload 一律丢弃；同刻不让 live 被 server 覆盖 */
   window.addEventListener('message',function(e){
+    if(e&&e.origin&&location.origin&&e.origin!==location.origin)return;
     var d=e&&e.data;
-    if(d&&d.type==='etf-summary'&&d.payload)render(d.payload);
+    if(!d||d.type!=='etf-summary'||!d.payload)return;
+    var g=String(d.payload.generated||'');
+    /* P0-1：严格 ISO 门槛。Date.parse 会把旧 iframe 的 2026/12/1 13:05
+       解析成比快照更晚的 epoch，必须在此直接拒绝，不能只靠 toMs。 */
+    if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(g))return;
+    var t=toMs(g),cur=toMs(RENDERED_ASOF);
+    if(!isFinite(t))return;
+    if(isFinite(cur)&&t<cur)return;
+    if(isFinite(cur)&&t===cur&&RENDERED_STATUS==='live'&&d.payload.status!=='live')return;
+    render(d.payload);
   });
-  function load(){
-    fetch('etf_snapshot.json?ts='+Date.now(),{cache:'no-store'})
-      .then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json();})
-      .then(function(j){
-        var s=j.summary;if(!s)throw new Error('无 summary');
-        render({total:s.total,monthBuy:s.monthBuy,weekBuy:s.weekBuy,reso:s.reso,
-          coldAvg:s.coldAvg,resoList:s.resoList||[],status:'server',
-          dataDate:j.dataDate||{},generated:(j.generated||'').slice(0,16).replace('T',' ')});
-      })
-      .catch(function(e){line.textContent='⚠️ 实时快照读取失败（'+e.message+'）；可点「新窗口打开 ↗」查看内置真实数据。';});
+  /* ==== V2_FETCH_BLOCK_BEGIN ==== */
+  var GATE_MS=60000, FETCH_TIMEOUT=12000;
+  var REPO_API='https://api.github.com/repos/niuxiong123/-2026/contents/docs/etf_snapshot.json';
+  var RAW_URL='https://raw.githubusercontent.com/niuxiong123/-2026/main/docs/etf_snapshot.json';
+  var PAGES_URL='etf_snapshot.json';
+  function fetchJson(url,opts){
+    var ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+    var timer=ctl?setTimeout(function(){ctl.abort();},FETCH_TIMEOUT):null;
+    var o=Object.assign({},opts||{});if(ctl)o.signal=ctl.signal;
+    return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);return r;},
+      function(err){if(timer)clearTimeout(timer);throw err;});
   }
-  load();setOpen(false);
+  function b64ToUtf8(b64){
+    var bin=atob(String(b64||'').replace(/\s/g,''));
+    var bytes=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+    if(typeof TextDecoder!=='undefined')return new TextDecoder('utf-8').decode(bytes);
+    var s='';for(var j=0;j<bytes.length;j++)s+=String.fromCharCode(bytes[j]);
+    return decodeURIComponent(escape(s));
+  }
+  function readRemaining(r){
+    try{var v=r.headers&&r.headers.get?r.headers.get('x-ratelimit-remaining'):null;
+      if(v!=null&&v!==''){var n=Number(v);if(isFinite(n))API_REMAINING=n;}
+    }catch(e){}
+  }
+  function applySnapshot(j,channel){
+    var s=j&&j.summary;
+    if(!s)throw new Error('no summary');
+    SNAPSHOT_CHANNEL=channel;SERVER_CHANNEL=channel;
+    DATA_ASOF=String(j.generated||'');
+    render({total:s.total,monthBuy:s.monthBuy,weekBuy:s.weekBuy,reso:s.reso,
+      coldAvg:s.coldAvg,resoList:s.resoList||[],status:channel==='inline'?'inline':'server',
+      channel:channel,dataDate:j.dataDate||{},generated:DATA_ASOF});
+    return {ok:channel!=='inline',channel:channel,json:j,generated:DATA_ASOF};
+  }
+  async function fetchSnapshot(reason){
+    var now=Date.now();
+    if(now-LAST_FETCH_AT<GATE_MS)return {ok:false,reason:'gated',channel:SNAPSHOT_CHANNEL};
+    if(FETCH_INFLIGHT)return FETCH_INFLIGHT;
+    LAST_FETCH_AT=now;
+    FETCH_INFLIGHT=(async function(){
+      var r,j,txt,o;
+      /* 1) API raw contents：Accept 为 CORS 安全列表头，不触发预检；60s 缓存 */
+      try{
+        r=await fetchJson(REPO_API,{headers:{Accept:'application/vnd.github.raw'},cache:'no-store'});
+        readRemaining(r);
+        if(r.ok&&API_REMAINING!==0){
+          j=await r.json();FETCHED_AT=new Date().toISOString();
+          return applySnapshot(j,'api-raw');
+        }
+      }catch(e){}
+      /* 2) API 默认 JSON：content 为 base64，atob 解码；无自定义头 */
+      try{
+        r=await fetchJson(REPO_API,{cache:'no-store'});
+        readRemaining(r);
+        if(r.ok){
+          txt=await r.text();o=JSON.parse(txt);
+          j=o&&o.content?JSON.parse(b64ToUtf8(o.content)):o;
+          FETCHED_AT=new Date().toISOString();
+          return applySnapshot(j,'api-json');
+        }
+      }catch(e){}
+      /* 3) raw.githubusercontent：300s 缓存，不占 core API 桶 */
+      try{
+        r=await fetchJson(RAW_URL,{cache:'no-store'});
+        if(r.ok){j=await r.json();FETCHED_AT=new Date().toISOString();return applySnapshot(j,'raw');}
+      }catch(e){}
+      /* 4) Pages 部署产物：?ts= 只绕浏览器缓存，不宣称绕 CDN */
+      try{
+        r=await fetchJson(PAGES_URL+'?ts='+Date.now(),{cache:'no-store'});
+        if(r.ok){j=await r.json();FETCHED_AT=new Date().toISOString();return applySnapshot(j,'pages');}
+      }catch(e){}
+      /* 5) 全失败：inline 内置离线快照，明确标注 */
+      FETCHED_AT=new Date().toISOString();
+      return applySnapshot(INLINE_ETF_SNAPSHOT,'inline');
+    })().catch(function(){
+      FETCHED_AT=new Date().toISOString();
+      return applySnapshot(INLINE_ETF_SNAPSHOT,'inline');
+    }).finally(function(){FETCH_INFLIGHT=null;});
+    return FETCH_INFLIGHT;
+  }
+  /* ==== V2_FETCH_BLOCK_END ==== */
+  /* A'-3：可见性 / pageshow / 5min 定时（仅 visible），全部走 60s 门控 */
+  document.addEventListener('visibilitychange',function(){
+    if(document.visibilityState==='visible')fetchSnapshot('wake');
+  });
+  window.addEventListener('pageshow',function(){
+    if(document.visibilityState==='visible')fetchSnapshot('pageshow');
+  });
+  setInterval(function(){
+    if(document.visibilityState==='visible')fetchSnapshot('timer');
+  },300000);
+  fetchSnapshot('init');setOpen(false);
 })();
 </script>
 <div class="fanhero" id="fanHero" aria-label="粉丝总览：市场高低点与买卖信号">

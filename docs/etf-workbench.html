@@ -995,7 +995,94 @@ document.querySelectorAll('th.sortable').forEach(th=>th.onclick=()=>{document.ge
 
 /* 数据徽章 */
 /* 数据状态：live=浏览器直连行情 / server=服务端当日快照 / inline=内置快照 */
-let LIVE_STATUS='inline', LIVE_TIME='', LIVE_FAIL=false, SNAPSHOT_META={generated:'',dataDate:null,summary:null};
+/* 数据状态：live=浏览器直连行情 / server=服务端当日快照 / inline=内置快照 */
+let LIVE_STATUS='inline', LIVE_TIME='', LIVE_FAIL=false, LIVE_OK=0,
+    SNAPSHOT_META={generated:'',dataDate:null,summary:null};
+/* S2-0：数据时刻 / 读取时刻 / 通道 / 配额 四者分离；LIVE_TIME 不再充当 generated */
+let DATA_ASOF='', FETCHED_AT='', SNAPSHOT_CHANNEL='inline', SERVER_CHANNEL='inline', API_REMAINING=-1;
+let LAST_FETCH_AT=0, FETCH_INFLIGHT=null, LAST_RESUME_AT=0;
+const GATE_MS=60000, FETCH_TIMEOUT=12000;
+/* P1-3：工作台不声明 api.github.com，core API 配额只由首页消耗 */
+const RAW_URL='https://raw.githubusercontent.com/niuxiong123/-2026/main/docs/etf_snapshot.json';
+const PAGES_URL='etf_snapshot.json';
+const CH_LABEL={
+  'api-raw':'GitHub API 源文件(60s)','api-json':'GitHub API JSON(60s)',
+  'raw':'raw.githubusercontent(300s)','pages':'Pages 部署产物(600s)',
+  'inline':'内置离线快照','live':'浏览器直连(腾讯/东财)','server':'服务端快照'
+};
+function fmtData(iso){
+  const m=String(iso||'').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  return m?(m[2]+'-'+m[3]+' '+m[4]+':'+m[5]):(String(iso||'').slice(0,16)||'—');
+}
+function fmtRead(iso){
+  const t=Date.parse(String(iso||''));
+  if(!isFinite(t))return '';
+  const d=new Date(t);
+  return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')
+    +' '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+}
+function dataAsOfForDisplay(){return DATA_ASOF||SNAPSHOT_META.generated||'';}
+function ageDays(iso){
+  const t=Date.parse(String(iso||''));
+  return isFinite(t)?Math.max(0,Math.floor((Date.now()-t)/86400000)):'';
+}
+function fetchJson(url,opts){
+  const ctl=(typeof AbortController!=='undefined')?new AbortController():null;
+  const timer=ctl?setTimeout(function(){ctl.abort();},FETCH_TIMEOUT):null;
+  const o=Object.assign({},opts||{});if(ctl)o.signal=ctl.signal;
+  return fetch(url,o).then(function(r){if(timer)clearTimeout(timer);return r;},
+    function(err){if(timer)clearTimeout(timer);throw err;});
+}
+function b64ToUtf8(b64){
+  const bin=atob(String(b64||'').replace(/\s/g,''));
+  const bytes=new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+  if(typeof TextDecoder!=='undefined')return new TextDecoder('utf-8').decode(bytes);
+  let s='';for(let j=0;j<bytes.length;j++)s+=String.fromCharCode(bytes[j]);
+  return decodeURIComponent(escape(s));
+}
+function readRemaining(r){
+  try{const v=r.headers&&r.headers.get?r.headers.get('x-ratelimit-remaining'):null;
+    if(v!=null&&v!==''){const n=Number(v);if(isFinite(n))API_REMAINING=n;}
+  }catch(e){}
+}
+/* ==== V2_FETCH_BLOCK_BEGIN ==== */
+async function fetchSnapshot(reason){
+  const now=Date.now();
+  if(now-LAST_FETCH_AT<GATE_MS)return {ok:false,reason:'gated',channel:SERVER_CHANNEL};
+  if(FETCH_INFLIGHT)return FETCH_INFLIGHT;
+  LAST_FETCH_AT=now;
+  FETCH_INFLIGHT=(async function(){
+    let r,j;
+    /* P1-3：工作台只走 raw -> Pages -> inline 三级。
+       raw.githubusercontent 为 ACAO:*、max-age=300，不占 GitHub core API 60/h 配额。 */
+    try{
+      r=await fetchJson(RAW_URL,{cache:'no-store'});
+      if(r.ok){
+        j=await r.json();SNAPSHOT_CHANNEL='raw';FETCHED_AT=new Date().toISOString();
+        if(j&&j.generated)DATA_ASOF=String(j.generated);
+        return {ok:true,channel:SNAPSHOT_CHANNEL,json:j};
+      }
+    }catch(e){}
+    try{
+      r=await fetchJson(PAGES_URL+'?ts='+Date.now(),{cache:'no-store'});
+      if(r.ok){
+        j=await r.json();SNAPSHOT_CHANNEL='pages';FETCHED_AT=new Date().toISOString();
+        if(j&&j.generated)DATA_ASOF=String(j.generated);
+        return {ok:true,channel:SNAPSHOT_CHANNEL,json:j};
+      }
+    }catch(e){}
+    SNAPSHOT_CHANNEL='inline';FETCHED_AT=new Date().toISOString();
+    DATA_ASOF=(window.REALTIME_SNAPSHOT&&window.REALTIME_SNAPSHOT.generated)||'';
+    return {ok:false,channel:'inline',json:null};
+  })().catch(function(){
+    SNAPSHOT_CHANNEL='inline';FETCHED_AT=new Date().toISOString();
+    DATA_ASOF=(window.REALTIME_SNAPSHOT&&window.REALTIME_SNAPSHOT.generated)||'';
+    return {ok:false,channel:'inline',json:null};
+  }).finally(function(){FETCH_INFLIGHT=null;});
+  return FETCH_INFLIGHT;
+}
+/* ==== V2_FETCH_BLOCK_END ==== */
 function barDates(){
   if(!STATE.length)return{month:'',week:''};
   const s=STATE[0];
@@ -1006,17 +1093,31 @@ function updateBadge(){
   const simN=STATE.filter(s=>s.src==='sim').length;
   const impN=STATE.filter(s=>s.src==='import').length;
   const liveN=STATE.length-simN-impN;
-  if(LIVE_STATUS==='live'){badge.className='badge live';txt.textContent='🟢 实时联网 · 腾讯/东财周月线 · '+LIVE_TIME;}
+  /* S2-1：三路径一律展示"数据时刻 / 来源 / 读取时刻"，此处无浏览器时钟当数据时刻 */
+  const asOf=fmtData(dataAsOfForDisplay());
+  const src=LIVE_STATUS==='live'?'浏览器直连(腾讯/东财)':(CH_LABEL[SERVER_CHANNEL]||SERVER_CHANNEL||'—');
+  const read=fmtRead(FETCHED_AT);
+  const meta=' ｜ 数据时刻 '+(asOf||'—')+' ｜ 来源 '+src+' ｜ 读取 '+(read||'—');
+  if(LIVE_STATUS==='live'){
+    badge.className='badge live';
+    txt.textContent='🟢 浏览器直连 · 成功 '+LIVE_OK+'/80'+meta;
+  }
   else if(LIVE_STATUS==='server'){
     badge.className='badge live';
-    txt.textContent='🟢 当日快照 · '+(SNAPSHOT_META.generated||'').slice(0,16).replace('T',' ')+(LIVE_FAIL?' · 直连未通(数据仍最新)':' · 正在联网校验');
+    txt.textContent='🟢 服务端快照'+(LIVE_FAIL?' · 直连未通':'')+meta;
   }
-  else if(impN>0){badge.className='badge live';txt.textContent='手动导入 '+impN+' 只 · 其余模拟';}
-  else if(liveN===STATE.length){badge.className='badge live';txt.textContent='🟡 内置真实快照'+(LIVE_FAIL?'（联网失败，离线可用）':'（离线可用）');}
-  else if(liveN>0){badge.className='badge live';txt.textContent='实时+模拟混合（'+liveN+'实时/'+simN+'模拟）';}
-  else{badge.className='badge sim';txt.textContent='模拟/占位数据（接口未取到，仅供演示）';}
+  else if(impN>0){badge.className='badge live';txt.textContent='手动导入 '+impN+' 只 · 其余模拟'+meta;}
+  else if(liveN===STATE.length){
+    const ad=ageDays(dataAsOfForDisplay());
+    badge.className='badge live';
+    txt.textContent='⚪ 内置离线快照（数据截至 '+(asOf||'2026-11-09')+'，已 '+(ad||'—')+' 天）'+meta;
+  }
+  else if(liveN>0){badge.className='badge live';txt.textContent='实时+模拟混合（'+liveN+'实时/'+simN+'模拟）'+meta;}
+  else{badge.className='badge sim';txt.textContent='模拟/占位数据（接口未取到，仅供演示）'+meta;}
   const d=barDates();
-  document.getElementById('updTime').textContent='数据：月'+(d.month||'—')+' / 周'+(d.week||'—')+' ｜ 更新：'+new Date().toLocaleString('zh-CN',{hour12:false});
+  document.getElementById('updTime').textContent='数据：月'+(d.month||'—')+' / 周'+(d.week||'—')
+    +' ｜ 更新：'+(asOf||'—')+' ｜ 来源 '+src+' ｜ 读取 '+(read||'—')
+    +' ｜ 如要看直连校验点手动刷新';
 }
 
 /* 行业下拉 */
@@ -1082,7 +1183,12 @@ function currentSummary(){
   return {
     total:total,monthBuy:mb,weekBuy:wb,monthSell:ms,weekSell:ws,reso:reso.length,
     coldAvg:coldAvg,status:LIVE_STATUS,dataDate:{month:d.month,week:d.week},
-    generated:LIVE_TIME||SNAPSHOT_META.generated||'',
+    /* S2-2：generated 只承载数据时刻；浏览器时钟只进 fetchedAt */
+    generated: DATA_ASOF||SNAPSHOT_META.generated||'',
+    asOfType: DATA_ASOF?'server':(SNAPSHOT_META.generated?'inline':'none'),
+    channel: LIVE_STATUS==='live'?'live':SERVER_CHANNEL,
+    fetchedAt: FETCHED_AT,
+    apiRemaining: API_REMAINING,
     resoList:reso.sort(function(a,b){return b.force-a.force;}).map(function(s){
       return {code:s.meta.code,name:s.meta.name,sector:s.meta.sector,force:s.force,
         tier:tierText(s.force),ladder:ladderText(s.force),mMain:s.mSig.main,wMain:s.wSig.main,mChg:+s.mChg.toFixed(1)};
@@ -1090,21 +1196,38 @@ function currentSummary(){
   };
 }
 function postSummary(){
-  try{if(window.parent&&window.parent!==window)window.parent.postMessage({type:'etf-summary',payload:currentSummary()},'*');}catch(e){}
+  try{if(window.parent&&window.parent!==window)window.parent.postMessage({type:'etf-summary',payload:currentSummary()},location.origin);}catch(e){}
 }
 /* 第②层：服务端当日快照（GitHub Actions 每工作日下午自动生成） */
+function applyServerSnapshot(res){
+  const j=res&&res.json;
+  if(!j||!j.MARKET_DATA)return false;
+  let n=0;for(const c in j.MARKET_DATA){MARKET_DATA[c]=j.MARKET_DATA[c];DATA_SOURCE[c]='live';n++;}
+  if(n<30)return false;
+  /* S2-4：快照顶层确有 META；按 code 同步 cold（估值静态口径不变）。
+     coldPx 仅在快照已含该字段时透传，C′ 未启用 → 不展示、不进 buyForce。 */
+  if(Array.isArray(j.META)){
+    const byCode={};ETF_META.forEach(m=>{byCode[m.code]=m;});
+    let synced=0,px=0;
+    j.META.forEach(m=>{
+      const t=byCode[m&&m.code];if(!t)return;
+      if(typeof m.cold==='number'){t.cold=m.cold;synced++;}
+      if(typeof m.coldPx==='number'){t.coldPx=m.coldPx;px++;}
+    });
+    window.__ETF_META_SYNC={count:synced,coldPx:px};
+  }
+  SERVER_CHANNEL=res.channel||'server';
+  if(LIVE_STATUS!=='live')LIVE_STATUS=(res.channel==='inline')?'inline':'server';
+  LIVE_FAIL=false;
+  SNAPSHOT_META={generated:j.generated||'',dataDate:j.dataDate||null,summary:j.summary||null};
+  if(j.generated)DATA_ASOF=String(j.generated);
+  buildState();renderKPIs();renderAll();updateBadge();postSummary();
+  return true;
+}
+/* 第②层：服务端当日快照（由 fetchSnapshot 三通道链取得） */
 async function loadServerSnapshot(){
-  try{
-    const r=await fetch('etf_snapshot.json?ts='+Date.now(),{cache:'no-store'});
-    if(!r.ok)throw new Error('HTTP '+r.status);
-    const j=await r.json();
-    if(!j.MARKET_DATA)throw new Error('bad json');
-    let n=0;for(const c in j.MARKET_DATA){MARKET_DATA[c]=j.MARKET_DATA[c];DATA_SOURCE[c]='live';n++;}
-    if(n<30)throw new Error('too few');
-    LIVE_STATUS='server';
-    SNAPSHOT_META={generated:j.generated||'',dataDate:j.dataDate||null,summary:j.summary||null};
-    buildState();renderKPIs();renderAll();updateBadge();postSummary();
-  }catch(e){/* file:// 或无服务端快照：留在第①层内置快照 */}
+  try{const res=await fetchSnapshot('workbench-init');applyServerSnapshot(res);}
+  catch(e){/* file:// 或无服务端快照：留在第①层内置快照 */}
 }
 /* 第③层：浏览器直连真实行情（真·实时，打开页面即当日最新） */
 let LIVE_BUSY=false, lastAuto=0;
@@ -1121,8 +1244,14 @@ async function refreshLive(auto){
   const POOL=8;
   for(let i=0;i<tasks.length;i+=POOL){await Promise.allSettled(tasks.slice(i,i+POOL));}
   LIVE_BUSY=false;
-  if(ok>=60){LIVE_STATUS='live';LIVE_TIME=new Date().toLocaleString('zh-CN',{hour12:false});LIVE_FAIL=false;}
-  else{LIVE_FAIL=true;LIVE_TIME='';}
+  if(ok>=60){
+    LIVE_STATUS='live';
+    LIVE_TIME=new Date().toLocaleString('zh-CN',{hour12:false}); // 兼容旧字段，不再充当 generated
+    LIVE_FAIL=false;LIVE_OK=ok;
+    DATA_ASOF=SNAPSHOT_META.generated||(window.REALTIME_SNAPSHOT&&window.REALTIME_SNAPSHOT.generated)||'';
+    SERVER_CHANNEL='live';
+  }
+  else{LIVE_STATUS=SNAPSHOT_META.generated?'server':'inline';LIVE_FAIL=true;LIVE_TIME='';DATA_ASOF='';SERVER_CHANNEL=SNAPSHOT_META.generated?'server':'inline';}
   buildState();renderKPIs();renderAll();updateBadge();postSummary();
 }
 document.getElementById('refreshBtn').onclick=function(){refreshLive(false);};
@@ -1139,6 +1268,19 @@ function tick(){
   }
   renderNextScan();
 }
+/* S2-6：回前台事件不受交易时间窗约束，仅受 60s 最小间隔；走源站三通道，不发起 80 直连 */
+function resumeCheck(){
+  const now=Date.now();
+  if(now-LAST_RESUME_AT<GATE_MS)return;
+  LAST_RESUME_AT=now;
+  fetchSnapshot('resume').then(function(res){
+    if(res&&res.json&&res.json.MARKET_DATA)applyServerSnapshot(res);
+  }).catch(function(){});
+}
+document.addEventListener('visibilitychange',function(){
+  if(document.visibilityState==='visible')resumeCheck();
+});
+window.addEventListener('pageshow',function(){resumeCheck();});
 /* 外层站点点 KPI 卡片时，滚到对应分区 */
 window.addEventListener('message',function(e){
   const d=e&&e.data;
@@ -1152,11 +1294,17 @@ try{if(/[?&]embed=1/.test(String((window.location&&window.location.search)||''))
 renderNextScan();
 if(window.REALTIME_SNAPSHOT&&window.REALTIME_SNAPSHOT.MARKET_DATA){
   for(const c in window.REALTIME_SNAPSHOT.MARKET_DATA){MARKET_DATA[c]=window.REALTIME_SNAPSHOT.MARKET_DATA[c];DATA_SOURCE[c]='live';}
-  if(window.REALTIME_SNAPSHOT.generated)SNAPSHOT_META.generated=window.REALTIME_SNAPSHOT.generated;
+  if(window.REALTIME_SNAPSHOT.generated){
+    SNAPSHOT_META.generated=window.REALTIME_SNAPSHOT.generated;
+    DATA_ASOF=window.REALTIME_SNAPSHOT.generated;  /* S2-7：postSummary 前设置数据时刻 */
+  }
+  SNAPSHOT_CHANNEL='inline';SERVER_CHANNEL='inline';FETCHED_AT='';
 }
 buildState();renderKPIs();renderAll();updateBadge();postSummary();
 lastAuto=Date.now();
-(async function(){await loadServerSnapshot();await refreshLive(true);})();
+/* P1-4：初始化只读服务端/源站快照，不再无条件发 80 直连请求；
+   手动刷新按钮与 tick() 原有时间窗逻辑保持不变。 */
+(async function(){await loadServerSnapshot();})();
 setInterval(tick,60000);
 </script>
 </body>
