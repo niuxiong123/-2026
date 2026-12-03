@@ -65,6 +65,14 @@ h1{font-size:clamp(24px,6.4vw,32px);line-height:1.2;font-weight:900;letter-spaci
 .legend{display:flex;gap:12px;color:#93A4B8;font-size:11.5px}
 .legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:3px;vertical-align:middle}
 .i-buy{background:#FF5363}.i-sell{background:#00E58C}.i-warn{background:#66B2FF}
+.i-line{background:#C9D4E2;border-radius:1px;height:2px;width:12px}
+.idxline{color:#8CC4FF;font-size:12px;margin:4px 0 1px;line-height:1.45;word-break:break-word}
+.idxline b{color:#B9D8FF}
+.srcrow{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:7px 0;border-bottom:1px solid #1D2734;font-size:12.5px}
+.srcrow:last-child{border-bottom:0}
+.srcrow .sn{color:#DCE6F3;flex:1;line-height:1.4}
+.srcrow .si{color:#93A4B8;white-space:nowrap;text-align:right;line-height:1.4}
+.srcrow .si b{color:#C9D4E2}
 .ctools{display:flex;gap:5px;flex:none}
 .cbtn{min-width:32px;min-height:26px;padding:0 7px;border:1px solid #3A4A61;background:#111B28;color:#DCE6F3;
   border-radius:7px;font-size:12.5px;font-weight:800;line-height:1;cursor:pointer}
@@ -121,7 +129,7 @@ footer b{color:#C9D4E2}
 <div class="topline">
   <div>
     <h1>现在买什么 · 卖什么</h1>
-    <p class="sub">54 只 A/H 股 ETF 全量在线版 · 打开即拉最新数据</p>
+    <p class="sub">54 只 ETF · 按跟踪的行业指数收盘线分析 · 打开即拉最新数据</p>
   </div>
   <button class="refresh-btn" id="refreshBtn" type="button">刷新</button>
 </div>
@@ -142,7 +150,7 @@ footer b{color:#C9D4E2}
 <p class="pool" id="poolLine">正在统计…</p>
 
 <div class="note" id="caliberNote">
-  <b>盘中口径：</b>分位用当前价重算；日线趋势与卖出确认以最近收盘为准。
+  <b>指数口径：</b>图表只画每只 ETF 跟踪的行业指数收盘线；分位、MA、买卖点、条件位均按该指数重算，ETF 价格不参与作图。
 </div>
 
 <div class="filterline">
@@ -155,15 +163,21 @@ footer b{color:#C9D4E2}
 </div>
 
 <details class="poolbox" id="poolBox">
-  <summary id="poolSummary">全部 54 只（含无信号 / 数据不足）</summary>
+  <summary id="poolSummary">全部 54 只（含无信号 / 指数数据不足）</summary>
   <div id="poolList"></div>
 </details>
 
+<details class="poolbox" id="sourceBox">
+  <summary>指数映射与数据来源（54 只）</summary>
+  <div id="sourceList"></div>
+</details>
+
 <footer>
-  <div>数据来源：<b>腾讯行情 ifzq 前复权（qfq）</b> · 最后更新 <b id="footUpdate">--</b></div>
-  <div>刷新频率：<b>盘中每 15 分钟重算一次</b>（行情 / 分位 / 买卖信号）；页面每 60 秒检查一次数据版本，有新版本自动刷新。</div>
-  <div>盘中分位按当前价重算；日线趋势与卖出确认以收盘为准。</div>
-  <div>图中虚线为按历史收盘价分布计算的分位 10% / 90% 条件位，仅作提示、未触发；可双指或滚轮缩放、拖动查看。</div>
+  <div>数据来源：<b>腾讯行情 ifzq 前复权（qfq）</b> + 行业指数历史（<b>腾讯指数 / 同花顺指数</b>） · 最后更新 <b id="footUpdate">--</b></div>
+  <div>刷新频率：<b>每 15 分钟重算一次</b>（指数分位 / 买卖信号）；页面每 60 秒检查一次数据版本，有新版本自动刷新。</div>
+  <div>图表只画行业指数收盘线；分位、MA、买卖点、条件位全部按行业指数重算，ETF 价格线已删除。</div>
+  <div>拿不到行业指数历史的标的直接标注「指数数据不足」，不回退 ETF 价格、不画替代线。</div>
+  <div>图中虚线为按行业指数历史收盘分布计算的分位 10% / 90% 条件位；可双指或滚轮缩放、拖动查看。</div>
   <div style="margin-top:6px;color:#FFD166;font-weight:700">仅为规则演示，不构成投资建议。</div>
 </footer>
 
@@ -248,12 +262,12 @@ footer b{color:#C9D4E2}
       renderAll();
       var st = d.stats || {};
       setStatus("ok", "✅ 已自动更新 " + fmtDateTime(d.generated) +
-        "：行情来自腾讯前复权，分位与买卖信号已按今天价格重算。");
+        "：分位与买卖信号已按各 ETF 跟踪的行业指数重算。");
       el("lastUpdate").textContent = fmtDateTime(d.generated);
       el("footUpdate").textContent = fmtDateTime(d.generated);
-      el("caliberNote").innerHTML = "<b>盘中口径：</b>分位用当前价重算；日线趋势与卖出确认以最近收盘为准（" +
-        (d.phase === "intraday" ? "当前为盘中，收盘基准 " : "当前为") +
-        fmtDate(collectLastClose(d)) + " 收盘）。";
+      el("caliberNote").innerHTML = "<b>指数口径：</b>图表只画行业指数收盘线；分位、MA、买卖点均按该指数重算。" +
+        (d.phase === "intraday" ? "当前为盘中，指数信号以最近收盘 " : "指数基准 ") +
+        fmtDate(collectLastClose(d)) + " 为准；ETF 价格不参与作图。";
       if(isAuto) toast("数据已更新到最新版本");
     }).catch(function(e){
       if(!DATA){
@@ -320,9 +334,10 @@ footer b{color:#C9D4E2}
     var xs = [], ys = [];
     for(i=0;i<n;i++){ xs.push(xf(i)); ys.push(yf(c[i])); }
 
-    // 历史价格分布 → 条件位（现有规则：低分位 10% 买入 / 高分位 90% 卖出），不画预测点
+    // 条件位：优先用后端按行业指数全历史算出的 q10 / q90；缺失时才按图内收盘兜底
     var sorted = c.slice().sort(function(a,b){ return a - b; });
-    var q10 = pctOf(sorted, 0.10), q90 = pctOf(sorted, 0.90);
+    var q10 = (h.q10 !== null && h.q10 !== undefined) ? h.q10 : pctOf(sorted, 0.10);
+    var q90 = (h.q90 !== null && h.q90 !== undefined) ? h.q90 : pctOf(sorted, 0.90);
     var y10 = yf(q10), y90 = yf(q90);
     var y10Lab = Math.min(H - PB - 2, y10 - 4);
     var y90Lab = Math.max(PT + 8, y90 + 10);
@@ -342,7 +357,7 @@ footer b{color:#C9D4E2}
     var dateIdx = [0, Math.round((n - 1) / 2), n - 1];
 
     var svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" data-chart="' + uid +
-      '" role="img" aria-label="' + escAttr(f.code + " " + f.name + " 价格走势与买卖点") + '">';
+      '" role="img" aria-label="' + escAttr(f.code + " " + f.name + " 行业指数走势与买卖点") + '">';
     svg += '<defs><clipPath id="clip_' + uid + '"><rect x="0" y="0" width="' + W + '" height="' + H + '"/></clipPath></defs>';
     svg += '<rect x="0" y="0" width="' + W + '" height="' + H + '" fill="#0B1119"/>';
     svg += '<g clip-path="url(#clip_' + uid + ')"><g class="croot" transform="translate(0,0) scale(1)">';
@@ -449,7 +464,7 @@ footer b{color:#C9D4E2}
   }
 
   function legend(){
-    return '<div class="legend"><span><i class="i-buy"></i>买入</span><span><i class="i-sell"></i>卖出</span><span><i class="i-warn"></i>高位/当前</span></div>';
+    return '<div class="legend"><span><i class="i-line"></i>行业指数</span><span><i class="i-buy"></i>买入</span><span><i class="i-sell"></i>卖出</span><span><i class="i-warn"></i>高位/当前</span></div>';
   }
   function chartBar(){
     return '<div class="chartbar">' + legend() +
@@ -532,7 +547,7 @@ footer b{color:#C9D4E2}
       tipp.setAttribute("x", (bx + 6).toFixed(1)); tipp.setAttribute("y", (by + 21).toFixed(1));
       var mk = null;
       for(var j=0;j<model.marks.length;j++){ if(model.marks[j].i === i){ mk = model.marks[j]; break; } }
-      tipp.textContent = mk ? ((mk.text || "") + (mk.pct !== null && mk.pct !== undefined ? " · 分位 " + num(mk.pct, 1) + "%" : "")) : "收盘价";
+      tipp.textContent = mk ? ((mk.text || "") + (mk.pct !== null && mk.pct !== undefined ? " · 分位 " + num(mk.pct, 1) + "%" : "")) : "指数收盘";
       tip.style.display = "";
     }
     function nearestIndex(lx){
@@ -661,9 +676,9 @@ footer b{color:#C9D4E2}
   function renderSummary(){
     var st = DATA.stats || {v:0,u:0,s:0};
     el("n_v").textContent = st.v; el("n_w").textContent = st.u; el("n_s").textContent = st.s;
-    el("poolLine").textContent = "本页纳入 " + st.total + " 只 ETF（腾讯前复权），当前有信号 " +
-      (signalFunds().length) + " 只；数据不足 " + (st.insufficient || 0) + " 只。" +
-      (st.insufficient ? "缺数据的标的不混用其它来源，单独标注。" : "");
+    el("poolLine").textContent = "本页纳入 " + st.total + " 只 ETF（按行业指数分析），当前有信号 " +
+      (signalFunds().length) + " 只；指数数据不足 " + (st.insufficient || 0) + " 只。" +
+      (st.insufficient ? "指数缺失的标的不回退 ETF 价格、不画替代线，单独标注。" : "");
     Array.prototype.forEach.call(document.querySelectorAll(".sum"), function(b){
       b.classList.toggle("active", b.getAttribute("data-filter") === FILTER);
     });
@@ -675,12 +690,17 @@ footer b{color:#C9D4E2}
   function fundCard(f){
     var markHtml = chartSVG(f, false, -1) + chartBar();
     var factColor = f.signal === "buy" ? "buy" : "sell";
+    var srcChip = f.indexSource ? '<span class="chip ins">' + escAttr(f.indexSource) + '</span>' : '';
+    var shortChip = f.shortHistory ? '<span class="chip warn">历史' + num(f.spanYears, 1) + '年</span>' : '';
     return '<div class="fund" role="button" tabindex="0" data-code="' + f.code + '">' +
       '<div class="r1"><span class="badge ' + actionClass(f.signal) + '">' + f.action + '</span>' +
       '<span class="code">' + f.code + '</span>' +
-      '<span class="chip ' + (f.verified ? "ok" : "warn") + '">' + (f.verified ? "✓验过" : "未验过·观察") + '</span></div>' +
+      '<span class="chip ' + (f.verified ? "ok" : "warn") + '">' + (f.verified ? "✓验过" : "未验过·观察") + '</span>' +
+      srcChip + shortChip + '</div>' +
       '<div class="fname">' + f.name + '</div>' +
-      '<div class="facts"><span>现价 <b>' + num(f.price, 3) + '</b></span>' +
+      '<div class="idxline">跟踪 <b>' + escAttr(f.indexName || "—") + '</b>（' + escAttr(f.indexCode || "—") + '）' +
+      (f.freq ? ' · ' + f.freq : '') + '</div>' +
+      '<div class="facts"><span>指数收盘 <b>' + num(f.price, 3) + '</b></span>' +
       '<span>分位 <b class="' + factColor + '">' + num(f.pct, 1) + '%</b></span>' +
       '<span>规则仓位 <b>' + num(f.position, 0) + '%</b></span>' +
       '<span>信号日 <b>' + fmtDate(f.signalDate) + '</b></span></div>' +
@@ -702,11 +722,11 @@ footer b{color:#C9D4E2}
 
   function renderPool(){
     var all = DATA.funds || [];
-    el("poolSummary").textContent = "全部 " + all.length + " 只（含无信号 / 数据不足）";
+    el("poolSummary").textContent = "全部 " + all.length + " 只（含无信号 / 指数数据不足）";
     el("poolList").innerHTML = all.map(function(f){
       if(f.status !== "ok"){
         return '<button class="prow" type="button" data-code="' + f.code + '"><span class="pn">' + f.code + ' ' + f.name +
-          '</span><span class="pa x">数据不足</span></button>';
+          '</span><span class="pa x">指数数据不足</span></button>';
       }
       var act = f.signal === "none" ? "无信号" : f.action;
       var cls = f.signal === "none" ? "h" : actionClass(f.signal);
@@ -715,8 +735,19 @@ footer b{color:#C9D4E2}
     }).join("");
   }
 
+  function renderSource(){
+    var all = DATA.funds || [];
+    el("sourceList").innerHTML = all.map(function(f){
+      var idx = (f.indexName || "—") + "（" + (f.indexCode || "—") + "）";
+      var src = f.indexSource || "—";
+      var extra = f.status === "ok" ? (f.freq + " · " + num(f.spanYears, 1) + " 年") : "指数数据不足";
+      return '<div class="srcrow"><div class="sn">' + f.code + ' ' + f.name + '<br><b>' + escAttr(idx) +
+        '</b></div><div class="si">' + escAttr(src) + '<br>' + escAttr(extra) + '</div></div>';
+    }).join("");
+  }
+
   function renderAll(){
-    renderSummary(); renderList(); renderPool();
+    renderSummary(); renderList(); renderPool(); renderSource();
   }
 
   /* ---------- 底部卡片 ---------- */
@@ -726,33 +757,45 @@ footer b{color:#C9D4E2}
     CUR_CODE = code;
     var mark = (markIndex !== null && markIndex !== undefined && f.marks) ? f.marks[markIndex] : null;
     CUR_MARK = markIndex;
-    var sig = mark ? (mark.type === "sell_warn" ? "sell_warn" : mark.type) : f.signal;
-    var act = actionText(f, mark);
+    var isOk = f.status === "ok";
+    var sig = mark ? (mark.type === "sell_warn" ? "sell_warn" : mark.type) : (f.signal || "none");
+    var act = isOk ? actionText(f, mark) : "指数数据不足";
     var date = mark ? mark.date : f.signalDate;
     var price = mark ? mark.price : f.triggerPrice;
     var pct = mark ? mark.pct : f.pct;
-    el("sheetBadges").innerHTML = '<span class="badge ' + actionClass(sig) + '">' + act + '</span>' +
-      '<span class="chip ' + (f.verified ? "ok" : (f.status === "ok" ? "warn" : "ins")) + '">' +
-      (f.verified ? "✓验过" : (f.status === "ok" ? "未验过·观察" : "数据不足")) + '</span>' +
+    el("sheetBadges").innerHTML = '<span class="badge ' + actionClass(isOk ? sig : "none") + '">' + act + '</span>' +
+      '<span class="chip ' + (f.verified ? "ok" : (isOk ? "warn" : "ins")) + '">' +
+      (f.verified ? "✓验过" : (isOk ? "未验过·观察" : "指数数据不足")) + '</span>' +
       (mark ? '<span class="chip ins">历史点位</span>' : "");
     el("sheetTitle").textContent = f.name;
-    el("sheetCode").textContent = f.code + (mark ? " · 图表点位" : " · 当前信号");
-    el("sheetChart").innerHTML = chartSVG(f, true, markIndex) + chartBar();
+    el("sheetCode").textContent = f.code + ' · ' + (f.indexName || "—") + "（" + (f.indexCode || "—") + "）" +
+      (mark ? " · 图表点位" : (isOk ? " · 当前信号" : ""));
+    el("sheetChart").innerHTML = chartSVG(f, true, markIndex) + (isOk ? chartBar() : "");
     pruneCharts();
     initCharts(el("sheetChart"));
-    el("sheetGrid").innerHTML =
-      '<div class="cell"><div class="k">信号日期</div><div class="v">' + fmtDate(date) + '</div></div>' +
-      '<div class="cell"><div class="k">触发价格</div><div class="v">' + num(price, 3) + '</div></div>' +
-      '<div class="cell"><div class="k">当前仓位（规则目标）</div><div class="v">' + num(f.position, 0) + '%</div></div>' +
-      '<div class="cell"><div class="k">价格分位</div><div class="v">' + num(pct, 1) + '%</div></div>';
+    if(isOk){
+      el("sheetGrid").innerHTML =
+        '<div class="cell"><div class="k">信号日期</div><div class="v">' + fmtDate(date) + '</div></div>' +
+        '<div class="cell"><div class="k">指数收盘（触发价）</div><div class="v">' + num(price, 3) + '</div></div>' +
+        '<div class="cell"><div class="k">规则仓位（目标）</div><div class="v">' + num(f.position, 0) + '%</div></div>' +
+        '<div class="cell"><div class="k">指数分位</div><div class="v">' + num(pct, 1) + '%</div></div>';
+    } else {
+      el("sheetGrid").innerHTML =
+        '<div class="cell"><div class="k">跟踪指数</div><div class="v">' + escAttr(f.indexName || "—") + '</div></div>' +
+        '<div class="cell"><div class="k">指数代码</div><div class="v">' + escAttr(f.indexCode || "—") + '</div></div>';
+    }
     var reason = mark && mark.note ? mark.note : (f.reason || "暂无说明");
-    if(!mark && f.status === "ok"){
-      reason += '<br><span style="color:#93A4B8;font-size:12.5px">现价 ' + num(f.price, 3) +
-        ' · 最近收盘 ' + fmtDate(f.lastCloseDate) + ' ' + num(f.lastClose, 3) + '</span>';
+    if(!mark && isOk){
+      reason += '<br><span style="color:#93A4B8;font-size:12.5px">指数收盘 ' + num(f.price, 3) +
+        ' · 最近收盘 ' + fmtDate(f.lastCloseDate) + ' ' + num(f.lastClose, 3) +
+        ' · 历史买点 ' + num(f.buyCount, 0) + ' / 卖点 ' + num(f.sellCount, 0) + '</span>';
     }
     el("sheetReason").innerHTML = reason;
-    el("sheetSrc").innerHTML = "数据：腾讯行情 ifzq 前复权（qfq） · 分位为近 10 年滚动价格分位" +
-      (f.status === "ok" ? " · 日线趋势以收盘为准（" + fmtDate(f.lastCloseDate) + "）" : "") +
+    el("sheetSrc").innerHTML = "指数：<b>" + escAttr(f.indexName || "—") + "（" + escAttr(f.indexCode || "—") +
+      "）</b> · 来源 " + escAttr(f.indexSource || "—") +
+      (isOk ? " · " + escAttr(f.freq || "") + " · " + num(f.spanYears, 1) + " 年（" +
+        fmtDate(f.spanStart) + " 起） · 分位为近 10 年滚动指数收盘分位" : "") +
+      "<br>ETF 现价（腾讯前复权，仅参考，不参与作图）：" + num(f.etfPrice, 3) +
       "<br>仅为规则演示，不构成投资建议。";
     el("overlay").classList.add("open");
     el("sheet").classList.add("open");
