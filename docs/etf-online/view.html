@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#04060A">
+<title>基金数据 · 可读视图</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-text-size-adjust:100%}
+html{background:#04060A}
+body{background:#04060A;color:#fff;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  font-size:clamp(14.5px,3.7vw,16px);line-height:1.55;padding:14px 13px 42px;max-width:1080px;margin:0 auto;min-height:100vh}
+button,input{font:inherit;color:inherit}
+a{color:#66B2FF;text-decoration:none}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+h1{font-size:clamp(22px,5.8vw,30px);line-height:1.2;font-weight:900;letter-spacing:.3px}
+.sub{color:#93A4B8;font-size:clamp(12.5px,3.4vw,14px);margin-top:4px}
+.back{flex:none;display:inline-flex;align-items:center;min-height:38px;border:1px solid #3A4A61;border-radius:10px;
+  padding:8px 11px;color:#DCE6F3;font-size:12.5px;font-weight:700}
+.back:active{transform:scale(.97)}
+.meta{display:flex;flex-wrap:wrap;gap:4px 16px;color:#93A4B8;font-size:12.5px;margin-top:12px}
+.meta b{color:#DCE6F3}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:12px 0 4px}
+.stat{background:#111823;border:2px solid #2B3849;border-radius:14px;padding:9px 4px;text-align:center}
+.stat .k{display:block;color:#B9C7D8;font-size:12px;line-height:1.3}
+.stat .v{display:block;font-size:clamp(23px,6vw,32px);font-weight:900;line-height:1.15;margin-top:2px}
+.stat.ok .v{color:#00E58C}
+.stat.warn .v{color:#FFD166}
+.stat.blue .v{color:#66B2FF}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 8px}
+#search{flex:1 1 230px;min-height:44px;background:#0E1622;border:2px solid #2B3849;border-radius:11px;
+  padding:0 12px;color:#fff;outline:none}
+#search::placeholder{color:#7F91A6}
+#search:focus{border-color:#66B2FF}
+#fullBtn{flex:none;min-height:44px;border:2px solid #66B2FF;background:#0B1B2E;color:#B9D8FF;
+  border-radius:11px;padding:0 14px;font-weight:800}
+#fullBtn:active{transform:scale(.98)}
+.countline{color:#93A4B8;font-size:12.5px;margin:0 2px 8px}
+.countline b{color:#DCE6F3}
+.scrollhint{display:block;color:#7F91A6;font-size:11.5px;margin-top:3px}
+.tablewrap{overflow:auto;border:1px solid #2B3849;border-radius:12px;background:#0B1119;-webkit-overflow-scrolling:touch}
+table{border-collapse:separate;border-spacing:0;width:100%;min-width:840px;font-size:12.5px}
+thead th{position:sticky;top:0;z-index:2;background:#101A26;color:#B9C7D8;font-weight:800;text-align:left;
+  padding:9px;border-bottom:2px solid #2B3849;white-space:nowrap}
+tbody td{padding:9px;border-bottom:1px solid #1D2734;color:#DCE6F3;vertical-align:middle;background:#0B1119}
+tbody tr:last-child td{border-bottom:0}
+thead th:first-child,tbody td:first-child{position:sticky;left:0;z-index:1}
+thead th:first-child{z-index:3}
+.num{text-align:right;white-space:nowrap}
+th.num{text-align:right}
+.fund-row{cursor:pointer;outline:none}
+.fund-row:hover td{background:#101B2A}
+.fund-row:focus-visible td{box-shadow:inset 0 0 0 2px #66B2FF}
+.fund-row.open td{background:#122033}
+.fund-row.open td:first-child{box-shadow:inset 3px 0 0 #66B2FF}
+.code{font-weight:800;letter-spacing:.4px;white-space:nowrap}
+.name{font-weight:700;min-width:150px}
+.dim{color:#93A4B8;font-size:11.5px}
+.st{display:inline-block;font-size:11.5px;font-weight:800;padding:1px 8px;border-radius:999px;
+  border:1.5px solid;white-space:nowrap}
+.st.ok{color:#00E58C;border-color:#00E58C;background:#0B2E1A}
+.st.ins{color:#FFD166;border-color:#FFD166;background:#2B2306}
+.detail-row td{position:static!important;left:auto;background:#080D14;padding:0;border-bottom:2px solid #2B3849}
+.detail-box{position:sticky;left:0;width:calc(100vw - 30px);max-width:100%;padding:10px 12px 12px}
+.detail-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;color:#DCE6F3;font-size:13px;font-weight:700}
+.detail-head span{color:#93A4B8;font-size:12px;font-weight:500}
+.detail-json{margin-top:8px;max-height:340px;overflow:auto;background:#070C12;border:1px solid #223044;
+  border-radius:10px;padding:10px;color:#C9D4E2;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.empty{color:#93A4B8;text-align:center;padding:22px 8px;font-size:13.5px}
+.empty-row td{position:static!important}
+.fulljson{margin:14px 0 0;max-height:65vh;overflow:auto;background:#070C12;border:1px solid #2B3849;border-radius:12px;
+  padding:12px;color:#C9D4E2;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  font-size:11.5px;line-height:1.55;white-space:pre-wrap;word-break:break-word}
+.state{margin:14px 0 0;padding:12px 14px;border-radius:12px;background:#0E1622;border:2px solid #2B3849;
+  color:#D6E0EE;font-size:13.5px;line-height:1.6;word-break:break-word}
+.state.err{background:#2B0D12;border-color:#FF5363;color:#FFD9DD}
+.state .retry{display:inline-block;margin-top:8px;border:1px solid #FF5363;border-radius:8px;padding:6px 12px;
+  background:#3A1118;color:#FFD9DD;font-weight:800}
+footer{margin-top:18px;padding-top:12px;border-top:2px solid #2B3849;color:#93A4B8;font-size:12px;line-height:1.65}
+footer b{color:#C9D4E2}
+@media(min-width:700px){
+  body{padding:20px 24px 46px}
+  .scrollhint{display:none}
+}
+</style>
+</head>
+<body>
+
+<div class="head">
+  <div>
+    <h1>基金数据 · 可读视图</h1>
+    <p class="sub">同一份 data.json 的人类可读视图</p>
+  </div>
+  <a class="back" href="index.html">返回主页面</a>
+</div>
+
+<div class="state" id="status">正在加载 data.json…</div>
+
+<div id="content" hidden>
+  <div class="meta">
+    <span>生成时间 <b id="generated">--</b></span>
+    <span>阶段 <b id="phase">--</b></span>
+  </div>
+
+  <div class="stats">
+    <div class="stat blue"><span class="k">基金总数</span><span class="v" id="statTotal">--</span></div>
+    <div class="stat ok"><span class="k">可用</span><span class="v" id="statOk">--</span></div>
+    <div class="stat warn"><span class="k">指数不足</span><span class="v" id="statIns">--</span></div>
+  </div>
+
+  <div class="toolbar">
+    <input id="search" type="search" placeholder="搜索代码或名称" autocomplete="off" aria-label="搜索代码或名称">
+    <button id="fullBtn" type="button" aria-expanded="false">查看完整 JSON</button>
+  </div>
+
+  <div class="countline">
+    显示 <b id="shownCount">--</b> / <b id="totalCount">--</b> 只
+    <span class="scrollhint">← 左右滑动表格查看全部列 →</span>
+  </div>
+
+  <div class="tablewrap">
+    <table>
+      <thead>
+        <tr>
+          <th>代码</th>
+          <th>名称</th>
+          <th>跟踪指数</th>
+          <th>指数来源</th>
+          <th>状态</th>
+          <th class="num">分位</th>
+          <th class="num">买点数</th>
+          <th class="num">卖点数</th>
+          <th class="num">历史跨度</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+
+  <pre id="fullJson" class="fulljson" hidden></pre>
+
+  <footer>
+    本页只读取同目录 <b>data.json</b>，不复制数据、不写死基金信息。点击任意一行可展开该基金的完整 JSON。
+    <br>数据来源与规则以 data.json 为准；仅为规则演示，不构成投资建议。
+  </footer>
+</div>
+
+<script>
+(function(){
+  "use strict";
+
+  var DATA = null, funds = [], fundMap = {}, openCode = null, openRow = null, fullText = null;
+
+  var el = function(id){ return document.getElementById(id); };
+  var statusEl = el("status"), contentEl = el("content"), tbody = el("tbody");
+  var searchEl = el("search"), fullBtn = el("fullBtn"), fullJson = el("fullJson");
+  var generatedEl = el("generated"), phaseEl = el("phase");
+  var totalEl = el("statTotal"), okEl = el("statOk"), insEl = el("statIns");
+  var shownEl = el("shownCount"), totalCountEl = el("totalCount");
+
+  function pad(n){ return ("0" + n).slice(-2); }
+
+  function fmtDateTime(iso){
+    if(!iso) return "—";
+    var d = new Date(iso);
+    if(isNaN(d.getTime())) return String(iso);
+    return d.getFullYear() + "-" + pad(d.getMonth()+1) + "-" + pad(d.getDate()) + " " +
+      pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+
+  function fmtNum(v, digits){
+    if(v === null || v === undefined || v === "" || isNaN(Number(v))) return "—";
+    return Number(v).toFixed(digits);
+  }
+
+  function esc(s){
+    return String(s === null || s === undefined ? "" : s).replace(/[&<>"']/g, function(c){
+      return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c];
+    });
+  }
+
+  /* ---------- 读取 data.json：带时间戳防缓存 + 30 秒超时 ---------- */
+  function getJSON(url, ms){
+    ms = ms || 30000;
+    return new Promise(function(resolve, reject){
+      var ctl = new AbortController();
+      var timer = setTimeout(function(){ ctl.abort(); }, ms);
+      var busted = url + (url.indexOf("?") >= 0 ? "&" : "?") + "_=" + Date.now();
+      fetch(busted, { cache: "no-store", signal: ctl.signal })
+        .then(function(r){
+          return r.text().then(function(txt){
+            var bytes;
+            try{ bytes = new Blob([txt]).size; }catch(_e){ bytes = txt.length; }
+            if(!r.ok){
+              throw new Error("HTTP " + r.status + (r.statusText ? " " + r.statusText : "") +
+                " · 已接收 " + bytes + " 字节");
+            }
+            try{
+              return JSON.parse(txt);
+            }catch(err){
+              var m = /position\s+(\d+)/i.exec(err.message || "");
+              var extra = "";
+              if(m){
+                var pos = parseInt(m[1], 10);
+                extra = " · 位置 " + pos + " · …" +
+                  txt.slice(Math.max(0, pos - 24), Math.min(txt.length, pos + 24)).replace(/\s+/g, " ") + "…";
+              }
+              throw new Error("JSON 解析失败：" + (err.message || "语法错误") + extra);
+            }
+          });
+        })
+        .then(function(j){ clearTimeout(timer); resolve(j); }, function(e){
+          clearTimeout(timer);
+          if(e && e.name === "AbortError"){
+            reject(new Error("请求超时（" + Math.round(ms / 1000) + " 秒未完成）"));
+            return;
+          }
+          if(e instanceof TypeError){
+            reject(new Error("网络请求失败：" + (e.message || "无法连接") +
+              "（data.json 可能不存在，或页面未通过 HTTP 服务打开）"));
+            return;
+          }
+          reject(e);
+        });
+    });
+  }
+
+  function setState(kind, msg, withRetry){
+    statusEl.hidden = false;
+    statusEl.className = "state" + (kind === "err" ? " err" : "");
+    statusEl.textContent = msg;
+    if(withRetry){
+      statusEl.appendChild(document.createElement("br"));
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "retry";
+      btn.textContent = "重试";
+      btn.addEventListener("click", load);
+      statusEl.appendChild(btn);
+    }
+  }
+
+  /* ---------- 渲染 ---------- */
+  function renderMeta(){
+    generatedEl.textContent = fmtDateTime(DATA.generated);
+    var pt = DATA.phaseText || "", p = DATA.phase || "";
+    phaseEl.textContent = (pt && p && pt !== p) ? (pt + "（" + p + "）") : (pt || p || "—");
+
+    var st = DATA.stats || {};
+    var okCount = 0;
+    funds.forEach(function(f){ if(f.status === "ok") okCount++; });
+    totalEl.textContent = (st.total !== undefined && st.total !== null) ? st.total : funds.length;
+    okEl.textContent = (st.ok !== undefined && st.ok !== null) ? st.ok : okCount;
+    insEl.textContent = (st.insufficient !== undefined && st.insufficient !== null) ? st.insufficient : (funds.length - okCount);
+    totalCountEl.textContent = funds.length;
+  }
+
+  function rowHtml(f){
+    var ok = f.status === "ok";
+    var statusLabel = ok ? "可用" : (f.status === "index_insufficient" ? "指数不足" : (f.status || "—"));
+    var idx = (f.indexName || "—") + (f.indexCode ? "（" + f.indexCode + "）" : "");
+    var span = (f.spanYears !== null && f.spanYears !== undefined && !isNaN(Number(f.spanYears)))
+      ? fmtNum(f.spanYears, 1) + " 年" : "—";
+    var spanTitle = (f.spanStart && f.spanEnd) ? ("数据区间 " + f.spanStart + " ~ " + f.spanEnd) : "";
+    var pct = (f.pct === null || f.pct === undefined || isNaN(Number(f.pct))) ? "—" : fmtNum(f.pct, 1) + "%";
+
+    return '<tr class="fund-row" data-code="' + esc(f.code) + '" tabindex="0" role="button" aria-expanded="false">' +
+      '<td class="code">' + esc(f.code) + '</td>' +
+      '<td class="name">' + esc(f.name) + '</td>' +
+      '<td>' + esc(idx) + '</td>' +
+      '<td><span class="dim">' + esc(f.indexSource || "—") + '</span></td>' +
+      '<td><span class="st ' + (ok ? "ok" : "ins") + '">' + esc(statusLabel) + '</span></td>' +
+      '<td class="num">' + pct + '</td>' +
+      '<td class="num">' + fmtNum(f.buyCount, 0) + '</td>' +
+      '<td class="num">' + fmtNum(f.sellCount, 0) + '</td>' +
+      '<td class="num" title="' + esc(spanTitle) + '">' + esc(span) + '</td>' +
+      '</tr>';
+  }
+
+  function closeDetail(){
+    if(openRow){
+      openRow.classList.remove("open");
+      openRow.setAttribute("aria-expanded", "false");
+    }
+    var d = tbody.querySelector("tr.detail-row");
+    if(d && d.parentNode) d.parentNode.removeChild(d);
+    openCode = null;
+    openRow = null;
+  }
+
+  function applyFilter(){
+    var q = searchEl.value.trim().toLowerCase();
+    var list = funds.filter(function(f){
+      if(!q) return true;
+      return String(f.code || "").toLowerCase().indexOf(q) >= 0 ||
+             String(f.name || "").toLowerCase().indexOf(q) >= 0;
+    });
+    closeDetail();
+    tbody.innerHTML = list.length
+      ? list.map(rowHtml).join("")
+      : '<tr class="empty-row"><td colspan="9"><div class="empty">没有匹配的基金</div></td></tr>';
+    shownEl.textContent = list.length;
+  }
+
+  /* ---------- 展开单只基金 JSON（只渲染这一只） ---------- */
+  function toggleRow(tr){
+    var code = tr.getAttribute("data-code");
+    if(openCode === code){ closeDetail(); return; }
+    closeDetail();
+    var f = fundMap[code];
+    if(!f) return;
+
+    var detail = document.createElement("tr");
+    detail.className = "detail-row";
+    var td = document.createElement("td");
+    td.colSpan = 9;
+
+    var box = document.createElement("div");
+    box.className = "detail-box";
+    var head = document.createElement("div");
+    head.className = "detail-head";
+    head.appendChild(document.createTextNode(code + " " + (f.name || "")));
+    var hint = document.createElement("span");
+    hint.textContent = "该基金完整 JSON（仅渲染此条）";
+    head.appendChild(hint);
+
+    var pre = document.createElement("pre");
+    pre.className = "detail-json";
+    pre.textContent = JSON.stringify(f, null, 2);
+
+    box.appendChild(head);
+    box.appendChild(pre);
+    td.appendChild(box);
+    detail.appendChild(td);
+    tr.parentNode.insertBefore(detail, tr.nextSibling);
+    tr.classList.add("open");
+    tr.setAttribute("aria-expanded", "true");
+    openCode = code;
+    openRow = tr;
+  }
+
+  tbody.addEventListener("click", function(e){
+    var tr = e.target && e.target.closest ? e.target.closest("tr.fund-row") : null;
+    if(tr) toggleRow(tr);
+  });
+  tbody.addEventListener("keydown", function(e){
+    if(e.key !== "Enter" && e.key !== " ") return;
+    var tr = e.target && e.target.closest ? e.target.closest("tr.fund-row") : null;
+    if(tr){ e.preventDefault(); toggleRow(tr); }
+  });
+
+  searchEl.addEventListener("input", applyFilter);
+
+  /* ---------- 完整 JSON：默认不加载，点击后才格式化 ---------- */
+  fullBtn.addEventListener("click", function(){
+    if(fullText === null) fullText = JSON.stringify(DATA, null, 2);
+    var willShow = fullJson.hidden;
+    if(willShow){
+      fullJson.textContent = fullText;
+      fullJson.hidden = false;
+    }else{
+      fullJson.hidden = true;
+    }
+    fullBtn.textContent = willShow ? "收起完整 JSON" : "查看完整 JSON";
+    fullBtn.setAttribute("aria-expanded", willShow ? "true" : "false");
+    if(willShow && fullJson.scrollIntoView){
+      fullJson.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
+
+  /* ---------- 启动 ---------- */
+  function load(){
+    setState("", "正在加载 data.json…");
+    contentEl.hidden = true;
+    getJSON("data.json", 30000).then(function(d){
+      if(!d || typeof d !== "object" || Array.isArray(d)) throw new Error("data.json 顶层不是对象");
+      if(!Array.isArray(d.funds)) throw new Error("data.json 结构异常：缺少 funds 数组");
+      if(!d.funds.length) throw new Error("data.json 的 funds 为空");
+
+      DATA = d;
+      funds = d.funds.slice();
+      fundMap = {};
+      funds.forEach(function(f){ fundMap[f.code] = f; });
+      fullText = null;
+      fullJson.hidden = true;
+      fullJson.textContent = "";
+      fullBtn.textContent = "查看完整 JSON";
+      fullBtn.setAttribute("aria-expanded", "false");
+      searchEl.value = "";
+
+      renderMeta();
+      applyFilter();
+      contentEl.hidden = false;
+      statusEl.hidden = true;
+    }).catch(function(e){
+      var msg = (e && e.message) ? e.message : "未知错误";
+      setState("err", "数据加载失败：" + msg + "。请确认 view.html 与 data.json 在同一目录，并通过 HTTP 静态服务访问。", true);
+      contentEl.hidden = true;
+    });
+  }
+
+  load();
+})();
+</script>
+</body>
+</html>
