@@ -297,8 +297,9 @@ footer b{color:#C9D4E2}
     var svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-label="价格与买卖点">';
     if(ma.length === n) svg += '<path d="' + dm + '" fill="none" stroke="#5B6B80" stroke-width="1" stroke-dasharray="3 3" opacity=".8"/>';
     svg += '<path d="' + d + '" fill="none" stroke="' + up + '" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>';
-    var marks = (f.marks || []).filter(function(m){ return m.i >= 0 && m.i < n; });
+    var marks = f.marks || [];
     marks.forEach(function(m, idx){
+      if(m.i < 0 || m.i >= n) return;
       var color = m.type === "buy" ? "#FF5363" : (m.type === "sell" ? "#00E58C" : "#66B2FF");
       var cx = x(m.i), cy = y(m.price || c[m.i]);
       var shape;
