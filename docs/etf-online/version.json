@@ -1,1 +1,1 @@
-{"version":"c4952797ab9b","generated":"2026-12-03T11:22:13+08:00","phase":"intraday","counts":{"v":1,"u":16,"s":10},"stats":{"total":54,"ok":54,"insufficient":0,"v":1,"u":16,"s":10}}
+{"version":"ad8328c225ce","generated":"2026-12-03T16:52:44+08:00","phase":"closed","counts":{"v":1,"u":8,"s":1},"stats":{"total":54,"ok":49,"insufficient":5,"buyPoints":785,"sellPoints":702,"v":1,"u":8,"s":1}}
