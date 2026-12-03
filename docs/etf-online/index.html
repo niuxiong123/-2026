@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=2,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#04060A">
+<title>基金买卖·在线速览</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box;-webkit-text-size-adjust:100%}
+html{background:#04060A}
+body{background:#04060A;color:#fff;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;
+  font-size:clamp(15px,3.9vw,17px);line-height:1.55;padding:14px 13px 40px;max-width:760px;margin:0 auto;min-height:100vh}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+h1{font-size:clamp(24px,6.4vw,32px);line-height:1.2;font-weight:900;letter-spacing:.5px}
+.sub{color:#B9C7D8;font-size:clamp(13.5px,3.6vw,16px);margin-top:6px}
+.topline{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.refresh-btn{flex:none;border:1px solid #3A4A61;background:#111823;color:#DCE6F3;border-radius:10px;
+  padding:8px 12px;font-size:13px;font-weight:700;min-height:38px}
+.refresh-btn:active{transform:scale(.97)}
+.live{margin-top:10px;border:2px solid #2B3849;color:#C9D4E2;border-radius:11px;padding:10px 12px;
+  font-size:clamp(13.5px,3.6vw,16px);font-weight:700;background:#0E1622;line-height:1.5}
+.live.ok{background:#0B2E1A;border-color:#00E58C;color:#B8FFD9}
+.live.warn{background:#3A2E04;border-color:#FFD166;color:#FFE6A8}
+.meta{display:flex;flex-wrap:wrap;gap:4px 14px;color:#93A4B8;font-size:12.5px;margin-top:7px}
+.meta b{color:#DCE6F3;font-weight:700}
+.summary{display:flex;gap:8px;margin:16px 0 6px}
+.sum{flex:1;background:#111823;border:2px solid #2B3849;border-radius:14px;padding:10px 4px;text-align:center;min-height:76px}
+.sum .n{display:block;font-size:clamp(25px,6.6vw,34px);font-weight:900;line-height:1.15}
+.sum .t{display:block;color:#B9C7D8;font-size:12.5px;margin-top:3px;line-height:1.3}
+.sum.v .n{color:#66B2FF}.sum.w .n{color:#FFD166}.sum.s .n{color:#00E58C}
+.sum.active{border-color:#66B2FF;box-shadow:0 0 0 2px rgba(102,178,255,.18) inset}
+.sum:active{transform:scale(.98)}
+.filterline{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:10px 0 2px;
+  color:#93A4B8;font-size:12.5px}
+.filterline b{color:#DCE6F3}
+.clear-filter{color:#66B2FF;font-weight:700;padding:4px 0}
+.pool{color:#9FB0C6;font-size:12.5px;margin:6px 0 0;line-height:1.5}
+.note{background:#0E1622;border:1px solid #2B3849;border-radius:11px;padding:10px 12px;margin:10px 0;
+  color:#D6E0EE;font-size:13px;line-height:1.55}
+.note b{color:#fff}
+.list{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.fund{width:100%;text-align:left;background:#111823;border:2px solid #2B3849;border-radius:14px;padding:11px 12px 8px;display:block}
+.fund:active{border-color:#40516A}
+.fund .r1{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.badge{display:inline-block;font-size:clamp(17px,4.6vw,21px);font-weight:900;padding:2px 9px;border-radius:8px;line-height:1.25}
+.badge.b{background:#FF4757;color:#0A0406}
+.badge.s{background:#00E58C;color:#03150E}
+.badge.h{background:#66B2FF;color:#04101E}
+.badge.x{background:#3A4A61;color:#DCE6F3}
+.code{font-size:clamp(16px,4.2vw,19px);font-weight:800;letter-spacing:.5px;color:#E8EEF7}
+.chip{display:inline-block;font-size:11.5px;font-weight:800;padding:2px 7px;border-radius:999px;border:1.5px solid}
+.chip.ok{color:#7FC4FF;border-color:#66B2FF;background:#0B1B2E}
+.chip.warn{color:#FFD166;border-color:#FFD166;background:#2B2306}
+.chip.ins{color:#AAB7C8;border-color:#3A4A61;background:#151D28}
+.fname{font-size:clamp(16px,4.2vw,19px);font-weight:800;margin:5px 0 3px;line-height:1.3}
+.facts{display:flex;flex-wrap:wrap;gap:3px 12px;color:#C9D4E2;font-size:12.5px}
+.facts b{color:#fff}
+.facts .buy{color:#FF6B78}.facts .sell{color:#00E58C}
+.chartbox{margin-top:6px;position:relative}
+.chart{width:100%;height:96px;display:block;touch-action:manipulation}
+.legend{display:flex;gap:12px;color:#93A4B8;font-size:11.5px;margin-top:2px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:3px;vertical-align:middle}
+.i-buy{background:#FF5363}.i-sell{background:#00E58C}.i-warn{background:#66B2FF}
+.sec-title{font-size:clamp(18px,4.8vw,22px);font-weight:900;margin:24px 0 4px}
+.sec-sub{color:#93A4B8;font-size:12.5px;margin-bottom:8px}
+details.poolbox{margin-top:12px;background:#0C131D;border:1px solid #2B3849;border-radius:12px;padding:10px 12px}
+details.poolbox summary{color:#C9D4E2;font-size:14px;font-weight:700;cursor:pointer;min-height:30px;line-height:30px}
+.prow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid #1D2734;width:100%;text-align:left}
+.prow:last-child{border-bottom:0}
+.prow .pn{color:#DCE6F3;font-size:13.5px}
+.prow .pa{font-size:12px;font-weight:700;white-space:nowrap}
+.prow .pa.b{color:#FF6B78}.prow .pa.s{color:#00E58C}.prow .pa.h{color:#8CC4FF}.prow .pa.x{color:#93A4B8}
+.empty{color:#93A4B8;text-align:center;padding:24px 8px;font-size:14px}
+.skeleton{height:112px;border-radius:14px;background:linear-gradient(90deg,#101823,#16202D,#101823);background-size:200% 100%;
+  animation:sh 1.2s infinite linear;margin-top:10px}
+@keyframes sh{0%{background-position:0 0}100%{background-position:200% 0}}
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.62);opacity:0;pointer-events:none;transition:opacity .18s;z-index:50}
+.overlay.open{opacity:1;pointer-events:auto}
+.sheet{position:fixed;left:0;right:0;bottom:0;z-index:51;background:#0E1622;border-top:2px solid #3D6EA8;
+  border-radius:18px 18px 0 0;padding:10px 14px calc(20px + env(safe-area-inset-bottom));max-height:88vh;overflow-y:auto;
+  transform:translateY(105%);transition:transform .22s ease-out;box-shadow:0 -12px 30px rgba(0,0,0,.5)}
+.sheet.open{transform:translateY(0)}
+.sheet .grab{width:42px;height:4px;border-radius:2px;background:#3A4A61;margin:2px auto 10px}
+.sheet .head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.sheet .close{font-size:26px;line-height:1;color:#93A4B8;padding:2px 6px;min-width:38px;min-height:38px}
+.sheet h2{font-size:clamp(19px,5vw,23px);font-weight:900;margin:8px 0 2px}
+.sheet .sub2{color:#B9C7D8;font-size:13px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:12px 0}
+.cell{background:#111B28;border:1px solid #2B3849;border-radius:10px;padding:8px 10px}
+.cell .k{color:#93A4B8;font-size:11.5px}
+.cell .v{color:#fff;font-weight:800;font-size:16px;margin-top:1px;word-break:break-word}
+.reason{color:#E8EEF7;font-size:14px;line-height:1.65;background:#101B2A;border-left:3px solid #66B2FF;
+  border-radius:8px;padding:9px 11px;margin:8px 0}
+.reason b{color:#fff}
+.sheet .src{color:#93A4B8;font-size:11.5px;line-height:1.5;margin-top:6px}
+.sheet .chart{height:150px}
+footer{margin-top:26px;padding-top:12px;border-top:2px solid #2B3849;color:#93A4B8;font-size:12px;line-height:1.65}
+footer b{color:#C9D4E2}
+.ptr{position:fixed;top:0;left:0;right:0;height:56px;display:flex;align-items:center;justify-content:center;
+  color:#B9C7D8;font-size:13px;font-weight:700;transform:translateY(-56px);transition:transform .12s;z-index:40;
+  background:linear-gradient(180deg,rgba(4,6,10,.96),rgba(4,6,10,0))}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(20px);background:#1B2636;
+  border:1px solid #3A4A61;color:#E8EEF7;padding:8px 14px;border-radius:10px;font-size:13px;opacity:0;
+  transition:all .2s;z-index:60;pointer-events:none;max-width:90vw;text-align:center}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+@media(min-width:700px){body{padding-left:24px;padding-right:24px}}
+</style>
+</head>
+<body>
+
+<div class="ptr" id="ptr">下拉刷新</div>
+
+<div class="topline">
+  <div>
+    <h1>现在买什么 · 卖什么</h1>
+    <p class="sub">54 只 A/H 股 ETF 全量在线版 · 打开即拉最新数据</p>
+  </div>
+  <button class="refresh-btn" id="refreshBtn" type="button">刷新</button>
+</div>
+
+<div class="live" id="liveStatus">🔄 正在拉取最新数据…</div>
+<div class="meta">
+  <span>最后更新 <b id="lastUpdate">--</b></span>
+  <span>数据源 <b>腾讯前复权</b></span>
+  <span>版本检查 <b>每 60 秒</b></span>
+  <span>盘中重算 <b>每 15 分钟</b></span>
+</div>
+
+<div class="summary" id="summary">
+  <button class="sum v" type="button" data-filter="v"><span class="n" id="n_v">--</span><span class="t">验过·可重点看</span></button>
+  <button class="sum w" type="button" data-filter="u"><span class="n" id="n_w">--</span><span class="t">没验过·只观察</span></button>
+  <button class="sum s" type="button" data-filter="s"><span class="n" id="n_s">--</span><span class="t">高位·先别卖</span></button>
+</div>
+<p class="pool" id="poolLine">正在统计…</p>
+
+<div class="note" id="caliberNote">
+  <b>盘中口径：</b>分位用当前价重算；日线趋势与卖出确认以最近收盘为准。
+</div>
+
+<div class="filterline">
+  <span>当前：<b id="filterText">全部有信号</b> · <span id="shownCount">--</span> 只</span>
+  <button class="clear-filter" id="clearFilter" type="button" hidden>显示全部</button>
+</div>
+
+<div class="list" id="listRoot">
+  <div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>
+</div>
+
+<details class="poolbox" id="poolBox">
+  <summary id="poolSummary">全部 54 只（含无信号 / 数据不足）</summary>
+  <div id="poolList"></div>
+</details>
+
+<footer>
+  <div>数据来源：<b>腾讯行情 ifzq 前复权（qfq）</b> · 最后更新 <b id="footUpdate">--</b></div>
+  <div>刷新频率：<b>盘中每 15 分钟重算一次</b>（行情 / 分位 / 买卖信号）；页面每 60 秒检查一次数据版本，有新版本自动刷新。</div>
+  <div>盘中分位按当前价重算；日线趋势与卖出确认以收盘为准。</div>
+  <div style="margin-top:6px;color:#FFD166;font-weight:700">仅为规则演示，不构成投资建议。</div>
+</footer>
+
+<div class="overlay" id="overlay"></div>
+<aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="grab"></div>
+  <div class="head">
+    <div>
+      <div class="r1" id="sheetBadges"></div>
+      <h2 id="sheetTitle">--</h2>
+      <div class="sub2" id="sheetCode">--</div>
+    </div>
+    <button class="close" id="sheetClose" type="button" aria-label="关闭">×</button>
+  </div>
+  <div id="sheetChart"></div>
+  <div class="grid" id="sheetGrid"></div>
+  <div class="reason" id="sheetReason">--</div>
+  <div class="src" id="sheetSrc"></div>
+</aside>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+  var DATA = null, FUNDS = {}, FILTER = "all", VERSION = "", CUR_CODE = null, CUR_MARK = null;
+  var TIMER = null, POLL = null, loading = false;
+  var el = function(id){ return document.getElementById(id); };
+
+  function pad(n){ return ("0" + n).slice(-2); }
+  function fmtDateTime(iso){
+    if(!iso) return "--";
+    var d = new Date(iso);
+    if(isNaN(d.getTime())) return iso;
+    return d.getFullYear() + "-" + pad(d.getMonth()+1) + "-" + pad(d.getDate()) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+  function fmtDate(iso){ return (iso || "").slice(0,10); }
+  function toast(msg){
+    var t = el("toast"); t.textContent = msg; t.classList.add("show");
+    setTimeout(function(){ t.classList.remove("show"); }, 2200);
+  }
+  function num(v, d){
+    if(v === null || v === undefined || v === "" || isNaN(v)) return "—";
+    var p = Math.pow(10, d || 0);
+    return (Math.round(parseFloat(v) * p) / p).toFixed(d || 0);
+  }
+  function actionClass(sig){ return sig === "buy" ? "b" : (sig === "sell" ? "s" : (sig === "sell_warn" ? "h" : "x")); }
+  function actionText(f, mark){
+    if(mark){
+      return mark.type === "buy" ? "买入" : (mark.type === "sell" ? "卖出" : "等确认再卖");
+    }
+    return f.action || "无信号";
+  }
+
+  /* ---------- 数据加载（全部 cache-busting，无 SW / 无离线缓存） ---------- */
+  function bust(url){ return url + (url.indexOf("?") >= 0 ? "&" : "?") + "_=" + Date.now(); }
+  function getJSON(url, ms){
+    var ctl = new AbortController();
+    var timer = setTimeout(function(){ ctl.abort(); }, ms || 15000);
+    return fetch(bust(url), { cache: "no-store", signal: ctl.signal })
+      .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
+      .then(function(j){ clearTimeout(timer); return j; })
+      .catch(function(e){ clearTimeout(timer); throw e; });
+  }
+
+  function setStatus(kind, text){
+    var s = el("liveStatus");
+    s.className = "live" + (kind ? " " + kind : "");
+    s.textContent = text;
+  }
+
+  function loadData(isAuto){
+    if(loading) return;
+    loading = true;
+    if(!DATA) setStatus("", "🔄 正在拉取最新数据…");
+    getJSON("data.json", 15000).then(function(d){
+      if(!d || !d.funds || !d.funds.length) throw new Error("数据为空");
+      DATA = d;
+      FUNDS = {};
+      d.funds.forEach(function(f){ FUNDS[f.code] = f; });
+      VERSION = d.version || "";
+      renderAll();
+      var st = d.stats || {};
+      setStatus("ok", "✅ 已自动更新 " + fmtDateTime(d.generated) +
+        "：行情来自腾讯前复权，分位与买卖信号已按今天价格重算。");
+      el("lastUpdate").textContent = fmtDateTime(d.generated);
+      el("footUpdate").textContent = fmtDateTime(d.generated);
+      el("caliberNote").innerHTML = "<b>盘中口径：</b>分位用当前价重算；日线趋势与卖出确认以最近收盘为准（" +
+        (d.phase === "intraday" ? "当前为盘中，收盘基准 " : "当前为") +
+        fmtDate(collectLastClose(d)) + " 收盘）。";
+      if(isAuto) toast("数据已更新到最新版本");
+    }).catch(function(e){
+      if(!DATA){
+        setStatus("warn", "⚠ 数据加载失败（" + (e.message || "网络异常") + "）。下拉或点右上角刷新重试。");
+        el("listRoot").innerHTML = '<div class="empty">加载失败，点右上角「刷新」重试</div>';
+      } else {
+        setStatus("warn", "⚠ 本次更新失败，仍显示上一次数据（" + fmtDateTime(DATA.generated) + "）。");
+      }
+    }).then(function(){ loading = false; });
+  }
+
+  function collectLastClose(d){
+    var best = "";
+    (d.funds || []).forEach(function(f){
+      if(f.lastCloseDate && f.lastCloseDate > best) best = f.lastCloseDate;
+    });
+    return best;
+  }
+
+  function pollVersion(){
+    if(!DATA){ loadData(false); return; }
+    getJSON("version.json", 8000).then(function(v){
+      if(!v || !v.version) return;
+      if(VERSION && v.version !== VERSION){
+        setStatus("", "🔄 检测到新版本，正在刷新…");
+        loadData(true);
+      }
+    }).catch(function(){ /* 版本探针失败静默，不打扰用户 */ });
+  }
+
+  /* ---------- 图表（纯 SVG，无外部库） ---------- */
+  function chartSVG(f, tall, highlight){
+    var h = f.hist;
+    if(!h || !h.c || h.c.length < 2) return '<div class="empty" style="padding:12px">该标的暂无可用图表数据</div>';
+    var W = 340, H = tall ? 150 : 96, P = 8;
+    var c = h.c, ma = h.ma || [], n = c.length;
+    var min = Infinity, max = -Infinity;
+    for(var i=0;i<n;i++){ if(c[i] < min) min = c[i]; if(c[i] > max) max = c[i]; }
+    if(ma.length === n){ for(var j=0;j<n;j++){ if(ma[j] < min) min = ma[j]; if(ma[j] > max) max = ma[j]; } }
+    if(max - min < 1e-9){ max += 0.01; min -= 0.01; }
+    function x(i){ return P + (n <= 1 ? 0 : i / (n - 1) * (W - P * 2)); }
+    function y(v){ return P + (max - v) / (max - min) * (H - P * 2); }
+    var d = "", dm = "";
+    for(var k=0;k<n;k++){
+      d += (k ? "L" : "M") + x(k).toFixed(1) + "," + y(c[k]).toFixed(1);
+      if(ma.length === n) dm += (k ? "L" : "M") + x(k).toFixed(1) + "," + y(ma[k]).toFixed(1);
+    }
+    var up = c[n-1] >= c[0] ? "#FF6B78" : "#00E58C";
+    var svg = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-label="价格与买卖点">';
+    if(ma.length === n) svg += '<path d="' + dm + '" fill="none" stroke="#5B6B80" stroke-width="1" stroke-dasharray="3 3" opacity=".8"/>';
+    svg += '<path d="' + d + '" fill="none" stroke="' + up + '" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>';
+    var marks = (f.marks || []).filter(function(m){ return m.i >= 0 && m.i < n; });
+    marks.forEach(function(m, idx){
+      var color = m.type === "buy" ? "#FF5363" : (m.type === "sell" ? "#00E58C" : "#66B2FF");
+      var cx = x(m.i), cy = y(m.price || c[m.i]);
+      var shape;
+      if(m.type === "buy"){
+        shape = '<path d="M' + cx + ',' + (cy-4.6) + ' L' + (cx-4.2) + ',' + (cy+2.6) + ' L' + (cx+4.2) + ',' + (cy+2.6) + ' Z" fill="' + color + '"/>';
+      } else if(m.type === "sell"){
+        shape = '<path d="M' + cx + ',' + (cy+4.6) + ' L' + (cx-4.2) + ',' + (cy-2.6) + ' L' + (cx+4.2) + ',' + (cy-2.6) + ' Z" fill="' + color + '"/>';
+      } else {
+        shape = '<circle cx="' + cx + '" cy="' + cy + '" r="3.6" fill="' + color + '"/>';
+      }
+      if(highlight === idx){
+        shape += '<circle cx="' + cx + '" cy="' + cy + '" r="7.5" fill="none" stroke="#fff" stroke-width="1.6" opacity=".9"/>';
+      }
+      svg += '<g class="mk" data-code="' + f.code + '" data-mi="' + idx + '" role="button" aria-label="' +
+        f.code + ' ' + (m.date || "") + ' ' + (m.text || "") + '">' + shape +
+        '<circle cx="' + cx + '" cy="' + cy + '" r="13" fill="rgba(0,0,0,0.001)"/></g>';
+    });
+    svg += '</svg>';
+    return svg;
+  }
+
+  function legend(){
+    return '<div class="legend"><span><i class="i-buy"></i>买入</span><span><i class="i-sell"></i>卖出</span><span><i class="i-warn"></i>高位/当前</span></div>';
+  }
+
+  /* ---------- 列表与统计 ---------- */
+  function signalFunds(){
+    return (DATA.funds || []).filter(function(f){ return f.status === "ok" && f.signal !== "none"; });
+  }
+  function filtered(){
+    var arr = signalFunds();
+    if(FILTER === "v") arr = arr.filter(function(f){ return f.signal === "buy" && f.verified; });
+    else if(FILTER === "u") arr = arr.filter(function(f){ return (f.signal === "buy" && !f.verified) || f.signal === "sell" || f.signal === "sell_warn"; });
+    else if(FILTER === "s") arr = arr.filter(function(f){ return f.signal === "sell" || f.signal === "sell_warn"; });
+    var rank = function(f){ return f.signal === "buy" ? (f.verified ? 0 : 1) : 2; };
+    arr.sort(function(a,b){
+      if(rank(a) !== rank(b)) return rank(a) - rank(b);
+      if(a.signal === "buy") return a.pct - b.pct;
+      return b.pct - a.pct;
+    });
+    return arr;
+  }
+
+  function renderSummary(){
+    var st = DATA.stats || {v:0,u:0,s:0};
+    el("n_v").textContent = st.v; el("n_w").textContent = st.u; el("n_s").textContent = st.s;
+    el("poolLine").textContent = "本页纳入 " + st.total + " 只 ETF（腾讯前复权），当前有信号 " +
+      (signalFunds().length) + " 只；数据不足 " + (st.insufficient || 0) + " 只。" +
+      (st.insufficient ? "缺数据的标的不混用其它来源，单独标注。" : "");
+    Array.prototype.forEach.call(document.querySelectorAll(".sum"), function(b){
+      b.classList.toggle("active", b.getAttribute("data-filter") === FILTER);
+    });
+    var names = {all:"全部有信号", v:"验过·可重点看", u:"没验过·只观察", s:"高位·先别卖"};
+    el("filterText").textContent = names[FILTER] || "全部有信号";
+    el("clearFilter").hidden = (FILTER === "all");
+  }
+
+  function fundCard(f){
+    var markHtml = chartSVG(f, false, -1) + legend();
+    var factColor = f.signal === "buy" ? "buy" : "sell";
+    return '<button class="fund" type="button" data-code="' + f.code + '">' +
+      '<div class="r1"><span class="badge ' + actionClass(f.signal) + '">' + f.action + '</span>' +
+      '<span class="code">' + f.code + '</span>' +
+      '<span class="chip ' + (f.verified ? "ok" : "warn") + '">' + (f.verified ? "✓验过" : "未验过·观察") + '</span></div>' +
+      '<div class="fname">' + f.name + '</div>' +
+      '<div class="facts"><span>现价 <b>' + num(f.price, 3) + '</b></span>' +
+      '<span>分位 <b class="' + factColor + '">' + num(f.pct, 1) + '%</b></span>' +
+      '<span>规则仓位 <b>' + num(f.position, 0) + '%</b></span>' +
+      '<span>信号日 <b>' + fmtDate(f.signalDate) + '</b></span></div>' +
+      '<div class="chartbox">' + markHtml + '</div></button>';
+  }
+
+  function renderList(){
+    var root = el("listRoot");
+    var arr = filtered();
+    el("shownCount").textContent = arr.length;
+    if(!arr.length){
+      root.innerHTML = '<div class="empty">当前筛选下没有标的</div>';
+      return;
+    }
+    root.innerHTML = arr.map(fundCard).join("");
+  }
+
+  function renderPool(){
+    var all = DATA.funds || [];
+    el("poolSummary").textContent = "全部 " + all.length + " 只（含无信号 / 数据不足）";
+    el("poolList").innerHTML = all.map(function(f){
+      if(f.status !== "ok"){
+        return '<button class="prow" type="button" data-code="' + f.code + '"><span class="pn">' + f.code + ' ' + f.name +
+          '</span><span class="pa x">数据不足</span></button>';
+      }
+      var act = f.signal === "none" ? "无信号" : f.action;
+      var cls = f.signal === "none" ? "h" : actionClass(f.signal);
+      return '<button class="prow" type="button" data-code="' + f.code + '"><span class="pn">' + f.code + ' ' + f.name +
+        '</span><span class="pa ' + cls + '">' + act + '</span></button>';
+    }).join("");
+  }
+
+  function renderAll(){
+    renderSummary(); renderList(); renderPool();
+  }
+
+  /* ---------- 底部卡片 ---------- */
+  function openSheet(code, markIndex){
+    var f = FUNDS[code];
+    if(!f){ toast("未找到该基金"); return; }
+    CUR_CODE = code;
+    var mark = (markIndex !== null && markIndex !== undefined && f.marks) ? f.marks[markIndex] : null;
+    CUR_MARK = markIndex;
+    var sig = mark ? (mark.type === "sell_warn" ? "sell_warn" : mark.type) : f.signal;
+    var act = actionText(f, mark);
+    var date = mark ? mark.date : f.signalDate;
+    var price = mark ? mark.price : f.triggerPrice;
+    var pct = mark ? mark.pct : f.pct;
+    el("sheetBadges").innerHTML = '<span class="badge ' + actionClass(sig) + '">' + act + '</span>' +
+      '<span class="chip ' + (f.verified ? "ok" : (f.status === "ok" ? "warn" : "ins")) + '">' +
+      (f.verified ? "✓验过" : (f.status === "ok" ? "未验过·观察" : "数据不足")) + '</span>' +
+      (mark ? '<span class="chip ins">历史点位</span>' : "");
+    el("sheetTitle").textContent = f.name;
+    el("sheetCode").textContent = f.code + (mark ? " · 图表点位" : " · 当前信号");
+    el("sheetChart").innerHTML = chartSVG(f, true, markIndex);
+    el("sheetGrid").innerHTML =
+      '<div class="cell"><div class="k">信号日期</div><div class="v">' + fmtDate(date) + '</div></div>' +
+      '<div class="cell"><div class="k">触发价格</div><div class="v">' + num(price, 3) + '</div></div>' +
+      '<div class="cell"><div class="k">当前仓位（规则目标）</div><div class="v">' + num(f.position, 0) + '%</div></div>' +
+      '<div class="cell"><div class="k">价格分位</div><div class="v">' + num(pct, 1) + '%</div></div>';
+    var reason = mark && mark.note ? mark.note : (f.reason || "暂无说明");
+    if(!mark && f.status === "ok"){
+      reason += '<br><span style="color:#93A4B8;font-size:12.5px">现价 ' + num(f.price, 3) +
+        ' · 最近收盘 ' + fmtDate(f.lastCloseDate) + ' ' + num(f.lastClose, 3) + '</span>';
+    }
+    el("sheetReason").innerHTML = reason;
+    el("sheetSrc").innerHTML = "数据：腾讯行情 ifzq 前复权（qfq） · 分位为近 10 年滚动价格分位" +
+      (f.status === "ok" ? " · 日线趋势以收盘为准（" + fmtDate(f.lastCloseDate) + "）" : "") +
+      "<br>仅为规则演示，不构成投资建议。";
+    el("overlay").classList.add("open");
+    el("sheet").classList.add("open");
+  }
+  function closeSheet(){
+    el("overlay").classList.remove("open");
+    el("sheet").classList.remove("open");
+    CUR_CODE = null; CUR_MARK = null;
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  el("refreshBtn").addEventListener("click", function(){ loadData(true); });
+  el("clearFilter").addEventListener("click", function(){ FILTER = "all"; renderSummary(); renderList(); });
+  Array.prototype.forEach.call(document.querySelectorAll(".sum"), function(b){
+    b.addEventListener("click", function(){
+      var f = b.getAttribute("data-filter");
+      FILTER = (FILTER === f) ? "all" : f;
+      renderSummary(); renderList();
+    });
+  });
+  el("overlay").addEventListener("click", closeSheet);
+  el("sheetClose").addEventListener("click", closeSheet);
+
+  // 事件委托：图表买卖点 / 基金卡 / 全量名单，统一按 data-code 精确打开
+  document.addEventListener("click", function(ev){
+    var mk = ev.target.closest ? ev.target.closest("[data-mi]") : null;
+    if(mk){
+      ev.stopPropagation();
+      var code = mk.getAttribute("data-code");
+      var mi = parseInt(mk.getAttribute("data-mi"), 10);
+      if(code && !isNaN(mi)) openSheet(code, mi);
+      return;
+    }
+    var card = ev.target.closest ? ev.target.closest("[data-code]") : null;
+    if(card && !card.hasAttribute("data-mi")){
+      openSheet(card.getAttribute("data-code"), null);
+    }
+  });
+
+  document.addEventListener("keydown", function(e){ if(e.key === "Escape") closeSheet(); });
+
+  /* 下拉刷新 */
+  var startY = null, pulling = false, ptr = el("ptr");
+  document.addEventListener("touchstart", function(e){
+    if(window.scrollY <= 0 && !el("sheet").classList.contains("open")){
+      startY = e.touches[0].clientY; pulling = true;
+    }
+  }, {passive:true});
+  document.addEventListener("touchmove", function(e){
+    if(!pulling || startY === null) return;
+    var dy = e.touches[0].clientY - startY;
+    if(dy > 0){
+      if(e.cancelable) e.preventDefault();
+      var y = Math.min(70, dy * 0.6);
+      ptr.style.transform = "translateY(" + (y - 56) + "px)";
+      ptr.textContent = y >= 42 ? "松开刷新" : "下拉刷新";
+    }
+  }, {passive:false});
+  document.addEventListener("touchend", function(){
+    if(!pulling) return;
+    var m = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(ptr.style.transform || "");
+    var y = m ? parseFloat(m[1]) + 56 : 0;
+    pulling = false; startY = null;
+    ptr.style.transform = "translateY(-56px)";
+    if(y >= 42){ loadData(true); }
+  }, {passive:true});
+
+  /* 启动：先拉数据，再每 60 秒检查版本 */
+  loadData(false);
+  POLL = setInterval(pollVersion, 60000);
+  document.addEventListener("visibilitychange", function(){
+    if(!document.hidden) pollVersion();
+  });
+})();
+</script>
+</body>
+</html>
