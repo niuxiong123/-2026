@@ -1,0 +1,66 @@
+name: ETF 手机在线版数据（15 分钟）
+
+# 北京时间 = UTC+8，cron 按 UTC 计时。
+# 交易时段：09:30-11:30 / 13:00-15:00（北京）
+#   */15 1-3,5-7 * * 1-5  → 每 15 分钟重算行情 / 分位 / 买卖信号
+#   40 7 * * 1-5           → 15:40 收盘后完整重算
+#   10 8 * * 1-5           → 16:10 收盘后终版兜底
+on:
+  schedule:
+    - cron: "*/15 1-3,5-7 * * 1-5"
+    - cron: "40 7 * * 1-5"
+    - cron: "10 8 * * 1-5"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: etf-online-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TZ: Asia/Shanghai
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 抓取腾讯前复权并重算（54 只）
+        run: python scripts/build_etf_online.py
+
+      - name: 数据自检（失败不覆盖线上旧数据）
+        run: |
+          python - <<'PY'
+          import json, os
+          p = "docs/etf-online/data.json"
+          j = json.load(open(p, encoding="utf-8"))
+          ok = [f for f in j["funds"] if f.get("status") == "ok"]
+          assert j.get("version"), "缺少 version"
+          assert len(j["funds"]) == 54, "标的池不是 54 只"
+          assert len(ok) >= 30, "可用标的不足 30 只"
+          assert j["source"].startswith("腾讯"), "数据源不是腾讯"
+          print("OK 54 只 | 可用 %d | 数据不足 %d | version=%s" %
+                (len(ok), len(j["funds"]) - len(ok), j["version"]))
+          PY
+
+      - name: 提交数据
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/etf-online/data.json docs/etf-online/version.json
+          if git diff --cached --quiet; then
+            echo "数据无变化，跳过提交"
+          else
+            git commit -m "data(etf-online): $(date +%F_%H:%M) CST"
+            git pull --rebase origin main || { git rebase --abort; exit 1; }
+            git push
+          fi
