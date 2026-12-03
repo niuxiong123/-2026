@@ -26,6 +26,7 @@ import os
 import random
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -42,7 +43,7 @@ WINDOW_WEEKLY = 500       # 周线约 10 年
 MA_DAILY = 250            # 日线年线
 MA_WEEKLY = 50            # 50 周 ≈ 250 个交易日
 MIN_BARS = 60             # 少于 60 根视为指数数据不足
-HIST_MAX = 900            # 图表最多采样点数（保留最大跨度）
+HIST_MAX = 240            # 图表最多采样点数（保留首尾与最大跨度）
 BUY_PCT = 10.0
 SELL_PCT = 90.0
 DROP_CONFIRM = 0.10       # 自高点回落 10% 确认卖出
@@ -437,58 +438,75 @@ def current_state(dates, closes, pcts, mas, freq, state):
     }
 
 
-def downsample_dates(dates, max_points):
-    n = len(dates)
-    if n <= max_points:
+def sample_indices(n, max_points):
+    """等距降采样到 <= max_points 个点，并强制保留首尾。"""
+    if n <= 0:
+        return []
+    if n <= max_points or max_points < 2:
         return list(range(n))
-    step = int(math.ceil(n / float(max_points)))
-    idxs = list(range(0, n, step))
+    idxs = sorted(set(int(round(i * (n - 1) / float(max_points - 1)))
+                      for i in range(max_points)))
+    if idxs[0] != 0:
+        idxs.insert(0, 0)
     if idxs[-1] != n - 1:
         idxs.append(n - 1)
-    return idxs
+    return idxs[:max_points]
 
 
-def build_hist(dates, closes, mas, pcts, freq, etf):
-    idxs = downsample_dates(dates, HIST_MAX)
+def build_hist(dates, closes):
+    """只保留图表采样点：日期（先本地存，主流程再换共享日期索引）+ 取整收盘。"""
+    idxs = sample_indices(len(dates), HIST_MAX)
     d = [dates[i] for i in idxs]
-    c = [round(closes[i], 4) for i in idxs]
-    ma = [round(mas[i], 3) for i in idxs]
+    c = [int(round(closes[i])) for i in idxs]
     srt = sorted(closes)
     q10 = pct_of(srt, 0.10)
     q90 = pct_of(srt, 0.90)
     return {
-        "d": d, "c": c, "ma": ma,
-        "q10": round(q10, 3), "q90": round(q90, 3),
-        "kind": "index", "freq": freq,
-        "n": len(dates), "start": dates[0], "end": dates[-1],
-        "indexCode": etf.get("index_code") or "",
-        "indexName": etf.get("index_name") or "",
-        "indexSource": SOURCE_LABEL.get(etf.get("index_source"), "未知"),
-        "maLabel": "MA250" if freq == "D" else "MA250（50 周近似）",
+        "dates": d, "c": c,
+        "q10": int(round(q10)), "q90": int(round(q90)),
     }
 
 
+def _nearest_pos(sorted_dates, target):
+    pos = bisect.bisect_left(sorted_dates, target)
+    if pos >= len(sorted_dates):
+        return len(sorted_dates) - 1
+    if pos > 0:
+        try:
+            lo = date.fromisoformat(sorted_dates[pos - 1])
+            hi = date.fromisoformat(sorted_dates[pos])
+            t = date.fromisoformat(target)
+            if abs((lo - t).days) <= abs((hi - t).days):
+                pos -= 1
+        except Exception:
+            pass
+    return pos
+
+
 def attach_marks(marks, hist, current):
-    d = hist["d"]
+    """标记只保留：索引、类型、价格、分位；说明文案由页面生成。"""
+    d = hist["dates"]
     out = []
     for m in marks:
-        pos = bisect.bisect_left(d, m["date"])
-        if pos >= len(d):
+        try:
+            pos = _nearest_pos(d, m["date"])
+        except Exception:
             pos = len(d) - 1
-        mm = dict(m)
-        mm["i"] = pos
-        out.append(mm)
+        out.append({
+            "i": pos,
+            "type": m["type"],
+            "price": int(round(m["price"])),
+            "pct": int(round(m["pct"])),
+        })
     if current and current.get("signal") != "none":
         cm = {
-            "i": len(d) - 1, "date": d[-1], "price": current["lastClose"],
-            "type": current["signal"], "pct": current["pct"],
-            "text": current["action"], "current": True,
-            "note": current["reason"],
+            "i": len(d) - 1,
+            "type": current["signal"],
+            "price": int(round(current["lastClose"])),
+            "pct": int(round(current["pct"])),
         }
-        if out and out[-1]["date"] == cm["date"] and out[-1]["type"] == cm["type"]:
-            out[-1]["current"] = True
-            out[-1]["note"] = current["reason"]
-            out[-1]["text"] = current["action"]
+        if out and out[-1]["i"] == cm["i"] and out[-1]["type"] == cm["type"]:
+            out[-1] = cm
         else:
             out.append(cm)
     return out
@@ -534,7 +552,7 @@ def build_fund(etf, phase):
     mas = moving_avg(closes, ma_n)
     marks, state = scan_signals(dates, closes, pcts, mas)
     cur = current_state(dates, closes, pcts, mas, freq, state)
-    hist = build_hist(dates, closes, mas, pcts, freq, etf)
+    hist = build_hist(dates, closes)
     marks_out = attach_marks(marks, hist, cur)
 
     span_days = (date.fromisoformat(dates[-1]) - date.fromisoformat(dates[0])).days
@@ -588,6 +606,70 @@ def mode_counts(funds):
     return {"v": v, "u": u, "s": s}
 
 
+def finalize_shared_dates(funds):
+    """把所有基金采样日期合并成共享日期数组，hist.x 改为共享索引。"""
+    used = set()
+    for f in funds:
+        h = f.get("hist")
+        if isinstance(h, dict) and isinstance(h.get("dates"), list):
+            used.update(h["dates"])
+    shared = sorted(used)
+    pos = {d: i for i, d in enumerate(shared)}
+    for f in funds:
+        h = f.get("hist")
+        if isinstance(h, dict) and isinstance(h.get("dates"), list):
+            h["x"] = [pos[d] for d in h.pop("dates")]
+    return shared
+
+
+def validate_payload(d, expected_funds):
+    assert isinstance(d.get("dates"), list), "缺少共享日期数组"
+    assert d.get("schema") == 2, "schema 不是 2"
+    funds = d.get("funds")
+    assert isinstance(funds, list) and len(funds) == expected_funds, "基金数量不符"
+    nd = len(d["dates"])
+    for f in funds:
+        h = f.get("hist")
+        if not h:
+            continue
+        x, c = h.get("x"), h.get("c")
+        assert isinstance(x, list) and isinstance(c, list), "hist.x/hist.c 不是数组"
+        assert len(x) == len(c) <= HIST_MAX, "hist 点数超过 %d" % HIST_MAX
+        assert d["dates"][x[0]] == f.get("spanStart"), "hist 未保留首日"
+        assert d["dates"][x[-1]] == f.get("spanEnd"), "hist 未保留末日"
+        assert all(isinstance(i, int) and 0 <= i < nd for i in x), "hist.x 索引越界"
+        assert all(isinstance(v, int) for v in c), "hist.c 未取整"
+        assert all(x[i] < x[i + 1] for i in range(len(x) - 1)), "hist.x 非递增"
+        for m in f.get("marks") or []:
+            assert set(m.keys()) == {"i", "type", "price", "pct"}, "mark 字段多余/缺失"
+            assert isinstance(m["i"], int) and 0 <= m["i"] < len(c), "mark 索引越界"
+            assert isinstance(m["price"], int) and isinstance(m["pct"], int), "mark 数值未取整"
+
+
+def atomic_write_json(path, obj, check=None):
+    """先写临时文件 → 回读 json.loads 自检 → 通过才原子替换目标文件。"""
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".json",
+                               dir=os.path.dirname(path) or ".")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        with open(tmp, encoding="utf-8") as fh:
+            back = json.load(fh)
+        if check:
+            check(back)
+        os.replace(tmp, path)
+        return len(text.encode("utf-8"))
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
 def main():
     universe = json.load(open(UNIVERSE, encoding="utf-8"))
     print("标的池: %d 只 | 指数口径：腾讯指数 + 同花顺指数" % len(universe))
@@ -630,7 +712,9 @@ def main():
     total_buy = sum(f.get("buyCount", 0) for f in results)
     total_sell = sum(f.get("sellCount", 0) for f in results)
     gen = now_bj().isoformat(timespec="seconds")
+    shared_dates = finalize_shared_dates(results)
     payload = {
+        "schema": 2,
         "source": "腾讯行情 ifzq 前复权（qfq）+ 行业指数（腾讯指数/同花顺指数）",
         "generated": gen,
         "phase": phase,
@@ -648,10 +732,12 @@ def main():
             "buyPoints": total_buy, "sellPoints": total_sell,
             **counts,
         },
+        "dates": shared_dates,
         "funds": results,
     }
     key = hashlib.sha1(json.dumps(
-        [payload["funds"], payload["stats"], payload["rules"]],
+        [payload["schema"], payload["dates"], payload["funds"],
+         payload["stats"], payload["rules"]],
         ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     payload["version"] = key
 
@@ -668,15 +754,26 @@ def main():
         print("数据无变化，跳过写入 (version=%s)" % key)
         return 0
 
-    with open(data_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, separators=(",", ":"))
-    with open(ver_path, "w", encoding="utf-8") as f:
-        json.dump({"version": key, "generated": gen, "phase": phase,
-                   "counts": counts, "stats": payload["stats"]},
-                  f, ensure_ascii=False, separators=(",", ":"))
+    try:
+        size = atomic_write_json(
+            data_path, payload,
+            lambda back: validate_payload(back, len(results)))
+    except Exception as e:
+        print("数据自检/写入失败：%s；已保留旧 data.json" % e, file=sys.stderr)
+        return 1
+    try:
+        atomic_write_json(ver_path, {
+            "version": key, "generated": gen, "phase": phase,
+            "counts": counts, "stats": payload["stats"]})
+    except Exception as e:
+        print("版本文件写入失败：%s" % e, file=sys.stderr)
+        return 1
 
-    size = os.path.getsize(data_path) / 1024.0
-    print("写入 %s (%.1f KB) version=%s" % (data_path, size, key))
+    print("写入 %s (%.1f KB) 共享日期 %d 个 version=%s"
+          % (data_path, size / 1024.0, len(shared_dates), key))
+    if size > 400 * 1024:
+        print("警告：data.json 超过 400KB（%d 字节），请降低 HIST_MAX" % size,
+              file=sys.stderr)
     print("信号汇总: 验过 %d / 观察 %d / 高位 %d | 指数数据不足 %d | 历史买点 %d / 卖点 %d"
           % (counts["v"], counts["u"], counts["s"], payload["stats"]["insufficient"],
              total_buy, total_sell))
