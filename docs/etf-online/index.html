@@ -234,13 +234,44 @@ footer b{color:#C9D4E2}
 
   /* ---------- 数据加载（全部 cache-busting，无 SW / 无离线缓存） ---------- */
   function bust(url){ return url + (url.indexOf("?") >= 0 ? "&" : "?") + "_=" + Date.now(); }
+  function byteLen(text){
+    try{ return new Blob([text]).size; }catch(_e){ return text.length; }
+  }
   function getJSON(url, ms){
+    ms = ms || 30000;
     var ctl = new AbortController();
-    var timer = setTimeout(function(){ ctl.abort(); }, ms || 15000);
+    var timer = setTimeout(function(){ ctl.abort(); }, ms);
     return fetch(bust(url), { cache: "no-store", signal: ctl.signal })
-      .then(function(r){ if(!r.ok) throw new Error("HTTP " + r.status); return r.json(); })
-      .then(function(j){ clearTimeout(timer); return j; })
-      .catch(function(e){ clearTimeout(timer); throw e; });
+      .then(function(r){
+        return r.text().then(function(txt){
+          var bytes = byteLen(txt);
+          if(!r.ok){
+            throw new Error("HTTP " + r.status + (r.statusText ? " " + r.statusText : "") +
+              " · 已接收 " + bytes + " 字节");
+          }
+          try{
+            return JSON.parse(txt);
+          }catch(err){
+            var m = /position\s+(\d+)/i.exec(err.message || "");
+            var pos = m ? parseInt(m[1], 10) : -1;
+            var where = "";
+            if(pos >= 0){
+              where = " · 位置 " + pos + " · …" +
+                txt.slice(Math.max(0, pos - 25), Math.min(txt.length, pos + 25)).replace(/\s+/g, " ") + "…";
+            }
+            throw new Error("JSON 解析失败 · HTTP " + r.status + " · " + bytes + " 字节" + where +
+              " · " + (err.message || "语法错误"));
+          }
+        });
+      })
+      .catch(function(e){
+        if(e && e.name === "AbortError"){
+          throw new Error("请求超时（" + Math.round(ms / 1000) + " 秒）");
+        }
+        throw e;
+      })
+      .then(function(j){ clearTimeout(timer); return j; },
+            function(e){ clearTimeout(timer); throw e; });
   }
 
   function setStatus(kind, text){
@@ -253,7 +284,7 @@ footer b{color:#C9D4E2}
     if(loading) return;
     loading = true;
     if(!DATA) setStatus("", "🔄 正在拉取最新数据…");
-    getJSON("data.json", 15000).then(function(d){
+    getJSON("data.json", 30000).then(function(d){
       if(!d || !d.funds || !d.funds.length) throw new Error("数据为空");
       DATA = d;
       FUNDS = {};
@@ -270,11 +301,16 @@ footer b{color:#C9D4E2}
         fmtDate(collectLastClose(d)) + " 为准；ETF 价格不参与作图。";
       if(isAuto) toast("数据已更新到最新版本");
     }).catch(function(e){
+      var detail = (e && e.message) ? e.message : "网络异常";
       if(!DATA){
-        setStatus("warn", "⚠ 数据加载失败（" + (e.message || "网络异常") + "）。下拉或点右上角刷新重试。");
-        el("listRoot").innerHTML = '<div class="empty">加载失败，点右上角「刷新」重试</div>';
+        setStatus("warn", "⚠ 数据加载失败：" + detail + "。下拉或点右上角刷新重试。");
+        var box = document.createElement("div");
+        box.className = "empty";
+        box.textContent = "数据加载失败：" + detail + "。请点右上角「刷新」重试。";
+        el("listRoot").innerHTML = "";
+        el("listRoot").appendChild(box);
       } else {
-        setStatus("warn", "⚠ 本次更新失败，仍显示上一次数据（" + fmtDateTime(DATA.generated) + "）。");
+        setStatus("warn", "⚠ 本次更新失败，仍显示上一次数据（" + fmtDateTime(DATA.generated) + "）：" + detail);
       }
     }).then(function(){ loading = false; });
   }
@@ -316,12 +352,78 @@ footer b{color:#C9D4E2}
       .replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
   }
 
+  /* 兼容两种 hist：
+     新格式 {x:[共享日期索引], c:[取整收盘], q10, q90}
+     旧格式 {d:[日期], c:[收盘], ma:[均线], q10, q90} / 旧数组 [{date,close},...] */
+  function histView(f){
+    var h = f && f.hist;
+    if(!h) return null;
+    var c = [], d = [], ma = null, q10 = null, q90 = null;
+    if(Array.isArray(h)){
+      h.forEach(function(p){
+        if(Array.isArray(p)){ d.push(p[0]); c.push(Number(p[1])); }
+        else if(p && typeof p === "object"){
+          d.push(p.d || p.date || "");
+          c.push(Number(p.c !== undefined ? p.c : (p.close !== undefined ? p.close : p.v)));
+        }
+      });
+    } else {
+      c = Array.isArray(h.c) ? h.c : (Array.isArray(h.closes) ? h.closes : []);
+      q10 = h.q10; q90 = h.q90;
+      if(Array.isArray(h.x)){
+        var gd = (DATA && DATA.dates) || [];
+        d = h.x.map(function(ix){ return gd[ix] || ""; });
+      } else if(Array.isArray(h.d)){
+        d = h.d.map(function(p){ return (p && typeof p === "object") ? (p.d || p.date || "") : p; });
+        if(!c.length){
+          c = h.d.map(function(p){ return Array.isArray(p) ? Number(p[1]) : Number(p && (p.c !== undefined ? p.c : p.close)); });
+        }
+      } else if(Array.isArray(h.dates)){
+        d = h.dates;
+      }
+      if(Array.isArray(h.ma)) ma = h.ma;
+    }
+    if(!Array.isArray(c) || c.length < 2) return null;
+    return { d:d, c:c, ma:ma, q10:q10, q90:q90 };
+  }
+
+  function isCurrentMark(f, m, lastPointIdx){
+    if(!m) return false;
+    if(m.current) return true;
+    return m.i === lastPointIdx && f.signal && f.signal !== "none" && m.type === f.signal;
+  }
+
+  function markText(m){
+    if(!m) return "";
+    if(m.type === "buy") return "买入";
+    if(m.type === "sell") return "卖出";
+    if(m.type === "sell_warn") return "等确认再卖";
+    return m.text || "当前";
+  }
+
+  function markNote(f, m, date){
+    if(!m) return (f && f.reason) || "";
+    var ds = fmtDate(date || ""), pct = num(m.pct, 0), price = num(m.price, 3);
+    if(m.type === "buy"){
+      return "历史买入点：" + ds + " 行业指数收盘分位 " + pct + "% 低于 10%，触发买入；指数收盘 " + price + "。";
+    }
+    if(m.type === "sell"){
+      return "历史卖出点：" + ds + " 分位曾进入 >90% 高位，行业指数收盘 " + price +
+        "，自高点回落 ≥10% 或跌破 MA250，确认卖出。";
+    }
+    if(m.type === "sell_warn"){
+      return "当前信号：" + ds + " 行业指数分位 " + pct + "% 处于高位区（>90%），持续跟踪，" +
+        "等待「自高点回落 ≥10% 或跌破 MA250」确认卖出。";
+    }
+    return (f && f.reason) || "";
+  }
+
   function chartSVG(f, tall, highlight){
-    var h = f.hist;
-    if(!h || !h.c || h.c.length < 2) return '<div class="empty" style="padding:12px">该标的暂无可用图表数据</div>';
+    var hv = histView(f);
+    if(!hv) return '<div class="empty" style="padding:12px">该标的暂无可用图表数据</div>';
     var W = 360, H = tall ? 210 : 118;
     var PL = 8, PR = 50, PT = 12, PB = 22;
-    var c = h.c, ma = h.ma || [], n = c.length, i;
+    var c = hv.c, ma = hv.ma || [], d = hv.d || [], n = c.length, i;
     var min = Infinity, max = -Infinity;
     for(i=0;i<n;i++){ if(c[i] < min) min = c[i]; if(c[i] > max) max = c[i]; }
     if(ma.length === n){ for(i=0;i<n;i++){ if(ma[i] < min) min = ma[i]; if(ma[i] > max) max = ma[i]; } }
@@ -336,8 +438,8 @@ footer b{color:#C9D4E2}
 
     // 条件位：优先用后端按行业指数全历史算出的 q10 / q90；缺失时才按图内收盘兜底
     var sorted = c.slice().sort(function(a,b){ return a - b; });
-    var q10 = (h.q10 !== null && h.q10 !== undefined) ? h.q10 : pctOf(sorted, 0.10);
-    var q90 = (h.q90 !== null && h.q90 !== undefined) ? h.q90 : pctOf(sorted, 0.90);
+    var q10 = (hv.q10 !== null && hv.q10 !== undefined) ? hv.q10 : pctOf(sorted, 0.10);
+    var q90 = (hv.q90 !== null && hv.q90 !== undefined) ? hv.q90 : pctOf(sorted, 0.90);
     var y10 = yf(q10), y90 = yf(q90);
     var y10Lab = Math.min(H - PB - 2, y10 - 4);
     var y90Lab = Math.max(PT + 8, y90 + 10);
@@ -390,9 +492,9 @@ footer b{color:#C9D4E2}
     }
 
     // 价格折线
-    var d = "";
-    for(i=0;i<n;i++){ d += (i ? "L" : "M") + xs[i].toFixed(1) + "," + ys[i].toFixed(1); }
-    svg += '<path d="' + d + '" fill="none" stroke="' + up + '" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>';
+    var dp = "";
+    for(i=0;i<n;i++){ dp += (i ? "L" : "M") + xs[i].toFixed(1) + "," + ys[i].toFixed(1); }
+    svg += '<path d="' + dp + '" fill="none" stroke="' + up + '" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>';
 
     // 历史买入 / 卖出 / 当前标记
     marks.forEach(function(m, idx){
@@ -408,20 +510,21 @@ footer b{color:#C9D4E2}
         shape = '<circle cx="' + cx + '" cy="' + cy + '" r="3.8" fill="' + color + '"/>';
       }
       if(highlight === idx) shape += '<circle cx="' + cx + '" cy="' + cy + '" r="8" fill="none" stroke="#fff" stroke-width="1.6" opacity=".9"/>';
-      if(m.current) shape += '<circle cx="' + cx + '" cy="' + cy + '" r="7" fill="none" stroke="#66B2FF" stroke-width="1.2" opacity=".6"/>';
-      var lbl = m.current ? "当前" : "";
+      var cur = isCurrentMark(f, m, n - 1);
+      if(cur) shape += '<circle cx="' + cx + '" cy="' + cy + '" r="7" fill="none" stroke="#66B2FF" stroke-width="1.2" opacity=".6"/>';
+      var lbl = cur ? "当前" : "";
       var ly = cy - 9;
       if(lbl){
-        shape += '<text x="' + cx + '" y="' + ly + '" fill="' + color + '" font-size="' + (m.current ? 8.5 : 7.5) +
+        shape += '<text x="' + cx + '" y="' + ly + '" fill="' + color + '" font-size="8.5' +
           '" font-weight="800" text-anchor="middle" paint-order="stroke" stroke="#04060A" stroke-width="2">' + lbl + '</text>';
       }
       svg += '<g class="mk" data-code="' + escAttr(f.code) + '" data-mi="' + idx + '" role="button" aria-label="' +
-        escAttr(f.code + " " + (m.date || "") + " " + (m.text || "")) + '">' + shape +
+        escAttr(f.code + " " + (m.date || d[m.i] || "") + " " + (m.text || markText(m))) + '">' + shape +
         '<circle cx="' + cx + '" cy="' + cy + '" r="10" fill="rgba(0,0,0,0.001)"/></g>';
     });
 
     // 若无当前标记，则补一个当前点
-    var hasCur = marks.some(function(m){ return m && m.current; });
+    var hasCur = marks.some(function(m){ return isCurrentMark(f, m, n - 1); });
     if(!hasCur){
       var cxp = xs[n-1], cyp = yf(f.price !== null && f.price !== undefined ? f.price : c[n-1]);
       svg += '<g class="mk-cur" data-code="' + escAttr(f.code) + '" role="button" aria-label="当前点">' +
@@ -449,7 +552,7 @@ footer b{color:#C9D4E2}
       var anch = i === 0 ? "start" : (i === dateIdx.length - 1 ? "end" : "middle");
       var dxp = i === 0 ? PL : (i === dateIdx.length - 1 ? W - PR : xf(dateIdx[i]));
       svg += '<text x="' + dxp + '" y="' + (H - 7) + '" fill="#93A4B8" font-size="7.5" text-anchor="' + anch + '">' +
-        escAttr(((h.d && h.d[dateIdx[i]]) || "").slice(2, 7)) + '</text>';
+        escAttr(((d && d[dateIdx[i]]) || "").slice(2, 7)) + '</text>';
     }
 
     // 提示信息
@@ -459,7 +562,7 @@ footer b{color:#C9D4E2}
 
     svg += '</g></g></svg>';
 
-    CHART_MODEL[uid] = { W:W, H:H, PL:PL, PR:PR, PT:PT, PB:PB, xs:xs, ys:ys, d:h.d || [], c:c, marks:marks, highlight:highlight };
+    CHART_MODEL[uid] = { W:W, H:H, PL:PL, PR:PR, PT:PT, PB:PB, xs:xs, ys:ys, d:d || [], c:c, marks:marks, highlight:highlight };
     return svg;
   }
 
@@ -547,7 +650,7 @@ footer b{color:#C9D4E2}
       tipp.setAttribute("x", (bx + 6).toFixed(1)); tipp.setAttribute("y", (by + 21).toFixed(1));
       var mk = null;
       for(var j=0;j<model.marks.length;j++){ if(model.marks[j].i === i){ mk = model.marks[j]; break; } }
-      tipp.textContent = mk ? ((mk.text || "") + (mk.pct !== null && mk.pct !== undefined ? " · 分位 " + num(mk.pct, 1) + "%" : "")) : "指数收盘";
+      tipp.textContent = mk ? ((mk.text || markText(mk)) + (mk.pct !== null && mk.pct !== undefined ? " · 分位 " + num(mk.pct, 0) + "%" : "")) : "指数收盘";
       tip.style.display = "";
     }
     function nearestIndex(lx){
@@ -758,9 +861,10 @@ footer b{color:#C9D4E2}
     var mark = (markIndex !== null && markIndex !== undefined && f.marks) ? f.marks[markIndex] : null;
     CUR_MARK = markIndex;
     var isOk = f.status === "ok";
+    var hv = histView(f), hd = hv ? hv.d : [];
     var sig = mark ? (mark.type === "sell_warn" ? "sell_warn" : mark.type) : (f.signal || "none");
     var act = isOk ? actionText(f, mark) : "指数数据不足";
-    var date = mark ? mark.date : f.signalDate;
+    var date = mark ? (mark.date || hd[mark.i] || "") : f.signalDate;
     var price = mark ? mark.price : f.triggerPrice;
     var pct = mark ? mark.pct : f.pct;
     el("sheetBadges").innerHTML = '<span class="badge ' + actionClass(isOk ? sig : "none") + '">' + act + '</span>' +
@@ -784,7 +888,7 @@ footer b{color:#C9D4E2}
         '<div class="cell"><div class="k">跟踪指数</div><div class="v">' + escAttr(f.indexName || "—") + '</div></div>' +
         '<div class="cell"><div class="k">指数代码</div><div class="v">' + escAttr(f.indexCode || "—") + '</div></div>';
     }
-    var reason = mark && mark.note ? mark.note : (f.reason || "暂无说明");
+    var reason = mark ? (mark.note || markNote(f, mark, date)) : (f.reason || "暂无说明");
     if(!mark && isOk){
       reason += '<br><span style="color:#93A4B8;font-size:12.5px">指数收盘 ' + num(f.price, 3) +
         ' · 最近收盘 ' + fmtDate(f.lastCloseDate) + ' ' + num(f.lastClose, 3) +
