@@ -1,7 +1,7 @@
 {
-  "as_of": "2026-12-04",
+  "as_of": "2026-12-05",
   "source": "real",
-  "M_t": 40.1,
+  "M_t": 40.0,
   "generated_by": "sector_rollup.py",
   "note": "由 crowding_system 单 ETF 输出聚合而成（真实拥挤度）。ETF→板块映射见脚本顶部 ETF_MAP，请按你的 ETF 池校准。网页需经 http(s) 访问。",
   "sectors": {
@@ -24,9 +24,9 @@
       "regime": "high"
     },
     "tech": {
-      "C": 48.3,
+      "C": 48.2,
       "signal": "sell",
-      "p": 76.2,
+      "p": 71.4,
       "regime": "neutral"
     },
     "hstech": {
@@ -38,7 +38,7 @@
     "small": {
       "C": 37.5,
       "signal": "watch",
-      "p": 47.6,
+      "p": 52.4,
       "regime": "neutral"
     },
     "fin": {
@@ -60,19 +60,19 @@
       "regime": "neutral"
     },
     "dividend": {
-      "C": 37.6,
+      "C": 36.1,
       "signal": "watch",
-      "p": 52.4,
+      "p": 33.3,
       "regime": "neutral"
     },
     "med_etf": {
-      "C": 45.2,
+      "C": 46.0,
       "signal": "watch",
-      "p": 71.4,
+      "p": 66.7,
       "regime": "neutral"
     },
     "util": {
-      "C": 26.1,
+      "C": 24.0,
       "signal": "buy",
       "p": 14.3,
       "regime": "neutral"
@@ -92,19 +92,19 @@
     "mil": {
       "C": 37.4,
       "signal": "watch",
-      "p": 42.9,
+      "p": 47.6,
       "regime": "neutral"
     },
     "hs300": {
       "C": 36.9,
       "signal": "watch",
-      "p": 38.1,
+      "p": 42.9,
       "regime": "neutral"
     },
     "pv": {
       "C": 24.1,
       "signal": "buy",
-      "p": 14.3,
+      "p": 19.0,
       "regime": "neutral"
     },
     "li": {
