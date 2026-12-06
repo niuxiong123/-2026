@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-05",
+  "as_of": "2026-12-06",
   "source": "real",
   "M_t": 40.0,
   "generated_by": "sector_rollup.py",
@@ -11,16 +11,16 @@
       "p": 81.0,
       "regime": "neutral"
     },
-    "baijiu": {
-      "C": 69.2,
-      "signal": "sell",
-      "p": 95.2,
-      "regime": "high"
-    },
     "cons_def": {
       "C": 73.3,
       "signal": "sell",
       "p": 100.0,
+      "regime": "high"
+    },
+    "baijiu": {
+      "C": 69.2,
+      "signal": "sell",
+      "p": 95.2,
       "regime": "high"
     },
     "tech": {
@@ -66,9 +66,9 @@
       "regime": "neutral"
     },
     "med_etf": {
-      "C": 46.0,
+      "C": 45.5,
       "signal": "watch",
-      "p": 66.7,
+      "p": 71.4,
       "regime": "neutral"
     },
     "util": {
@@ -107,16 +107,16 @@
       "p": 19.0,
       "regime": "neutral"
     },
-    "li": {
-      "C": 22.4,
-      "signal": "buy",
-      "p": 9.5,
-      "regime": "neutral"
-    },
     "nev": {
       "C": 27.5,
       "signal": "watch",
       "p": 23.8,
+      "regime": "neutral"
+    },
+    "li": {
+      "C": 22.4,
+      "signal": "buy",
+      "p": 9.5,
       "regime": "neutral"
     },
     "nasdaq": {
