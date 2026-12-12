@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-11",
+  "as_of": "2026-12-12",
   "source": "real",
   "M_t": 44.1,
   "generated_by": "sector_rollup.py",
@@ -11,16 +11,16 @@
       "p": 66.7,
       "regime": "neutral"
     },
-    "cons_def": {
-      "C": 77.8,
-      "signal": "sell",
-      "p": 95.2,
-      "regime": "high"
-    },
     "baijiu": {
       "C": 80.7,
       "signal": "sell",
       "p": 100.0,
+      "regime": "high"
+    },
+    "cons_def": {
+      "C": 77.8,
+      "signal": "sell",
+      "p": 95.2,
       "regime": "high"
     },
     "tech": {
