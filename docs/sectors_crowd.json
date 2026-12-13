@@ -1,63 +1,63 @@
 {
-  "as_of": "2026-12-12",
+  "as_of": "2026-12-13",
   "source": "real",
-  "M_t": 44.1,
+  "M_t": 44.6,
   "generated_by": "sector_rollup.py",
   "note": "由 crowding_system 单 ETF 输出聚合而成（真实拥挤度）。ETF→板块映射见脚本顶部 ETF_MAP，请按你的 ETF 池校准。网页需经 http(s) 访问。",
   "sectors": {
     "semi": {
-      "C": 47.7,
+      "C": 51.8,
       "signal": "watch",
       "p": 66.7,
       "regime": "neutral"
     },
-    "baijiu": {
-      "C": 80.7,
-      "signal": "sell",
-      "p": 100.0,
-      "regime": "high"
-    },
     "cons_def": {
-      "C": 77.8,
+      "C": 75.3,
       "signal": "sell",
       "p": 95.2,
       "regime": "high"
     },
+    "baijiu": {
+      "C": 77.4,
+      "signal": "sell",
+      "p": 100.0,
+      "regime": "high"
+    },
     "tech": {
-      "C": 46.8,
+      "C": 51.8,
       "signal": "watch",
-      "p": 61.9,
+      "p": 66.7,
       "regime": "neutral"
     },
     "hstech": {
-      "C": 41.1,
+      "C": 43.8,
       "signal": "watch",
       "p": 52.4,
       "regime": "neutral"
     },
     "small": {
-      "C": 39.7,
+      "C": 45.9,
       "signal": "watch",
-      "p": 47.6,
+      "p": 61.9,
       "regime": "neutral"
     },
     "fin": {
-      "C": 36.0,
+      "C": 34.9,
       "signal": "watch",
-      "p": 38.1,
+      "p": 33.3,
       "regime": "neutral"
     },
     "resource": {
-      "C": 23.8,
+      "C": 23.1,
       "signal": "buy",
-      "p": 4.8,
+      "p": 0.0,
       "regime": "neutral"
     },
     "realestate": {
-      "C": 59.0,
+      "C": 57.8,
       "signal": "sell",
       "p": 81.0,
-      "regime": "neutral"
+      "regime": "high"
     },
     "dividend": {
       "C": 44.2,
@@ -80,7 +80,7 @@
     "gold": {
       "C": 40.2,
       "signal": "watch",
-      "p": 52.4,
+      "p": 47.6,
       "regime": "neutral"
     },
     "cash": {
@@ -103,7 +103,7 @@
     },
     "pv": {
       "C": 27.2,
-      "signal": "watch",
+      "signal": "buy",
       "p": 19.0,
       "regime": "neutral"
     },
