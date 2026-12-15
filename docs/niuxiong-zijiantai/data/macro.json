@@ -36,18 +36,18 @@
       "src": "基线(FRED)"
     },
     "hs300_pe": {
-      "value": 12.75,
-      "asOf": "2026-12-14",
+      "value": 12.72,
+      "asOf": "2026-12-15",
       "src": "akshare·stock_index_pe_lg"
     },
     "hs300_pe_pct": {
-      "value": 65.3,
-      "asOf": "2026-12-14",
+      "value": 64.5,
+      "asOf": "2026-12-15",
       "src": "akshare·stock_index_pe_lg·10年分位"
     },
     "hs300_pb_pct": {
       "value": 28.1,
-      "asOf": "2026-12-14",
+      "asOf": "2026-12-15",
       "src": "akshare·stock_index_pb_lg·10年分位"
     },
     "hsi_pe_pct": {
@@ -106,8 +106,8 @@
       "src": "基线(纳指20日)"
     },
     "re_yoy": {
-      "value": 0.35,
-      "asOf": "2026-10-01",
+      "value": 1.35,
+      "asOf": "2026-11-01",
       "src": "akshare·70城二手住宅同比(akshare·macro_china_new_house_price)"
     },
     "vix": {
@@ -146,7 +146,7 @@
       "src": "推导(70城二手房同比)"
     }
   },
-  "generated_at": "2026-12-14 10:37:00",
+  "generated_at": "2026-12-15 16:37:01",
   "real_fields": [
     "hs300_pb_pct",
     "hs300_pe",
