@@ -293,6 +293,24 @@ function renderPicker() {
 }
 
 /* ---------- 今日 ---------- */
+/* 盘中：实时判断 vs 上次收盘确认，不一致时高亮 */
+function dualBlock(it, d, band) {
+  const ld = liveDec(it);
+  if (!ld) return "";
+  const lband = bandText(ld.band), cband = bandText(d.band);
+  const same = ld.action === d.action && lband === cband;
+  const rd = remainDays();
+  const w = rd >= 3 ? "strong" : rd === 2 ? "mid" : "weak";
+  return `<div class="dual${same ? "" : " diff"}">
+    <div class="drow"><b>实时判断（未收盘）</b><span class="v">${esc(ld.action)} · ${lband}</span></div>
+    <div class="drow"><b>上周收盘确认</b><span class="v">${esc(d.action)} · ${cband}</span></div>
+    <div class="dnote ${same ? w : "diff"}">${same
+      ? `两者一致 · 本周还剩 ${rd} 个交易日，K 线仍在变`
+      : `不一致：清单按实时口径排序，执行以收盘确认为准 · 还剩 ${rd} 个交易日`}</div>
+    <div class="dnote tiny">实时口径未经回测验证，只用于提前看排序。</div>
+  </div>`;
+}
+
 function renderToday() {
   const it = DATA.items[state.code];
   if (!it) { $("#todayWrap").innerHTML = `<div class="empty">没有这个标的</div>`; return; }
@@ -319,6 +337,7 @@ function renderToday() {
       ${act ? tierChip(tierCount(it, act), act.side) : ""}
     </div>
     <div class="hero-sig">${sigLine}</div>
+    ${dualBlock(it, d, band)}
     <div class="hero-mid">
       <div>
         <div class="big ${bandCls}">${esc(bandText(band))}${band ? "<em>仓</em>" : ""}</div>
@@ -870,6 +889,18 @@ function drawChart() {
 /* 默认只看有当前信号的行；无信号/过期的不混进来，单独一个入口 */
 const FILTERS = [["sig", "有信号"], ["buy", "买"], ["sell", "卖"], ["none", "无信号"]];
 const isIntra = () => !!DATA && (DATA.meta || {}).mode === "intraday";
+/* 本周还剩几个交易日（含今天、15:00 后不算今天）；周一 5 → 周五 1 → 周末 0 */
+function remainDays() {
+  if (window.__RDAY != null) return window.__RDAY;      // 测试用注入
+  const wd = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Shanghai", weekday: "short" }).format(new Date());
+  const dow = { Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5 }[wd];
+  if (!dow) return 0;
+  const hh = Number(new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Shanghai", hour: "2-digit", hour12: false }).format(new Date()));
+  return Math.max(0, 5 - dow + (hh < 15 ? 1 : 0));
+}
+const liveDec = it => (isIntra() && it.liveDecision) ? it.liveDecision : null;
+const liveSigOf = it => (isIntra() && it.liveSignal) ? it.liveSignal : null;
 const tentOf = it => (isIntra() && it.tentative) ? it.tentative : null;
 function matchFilter(it, k) {
   const act = activeSignal(it), tent = tentOf(it);
@@ -885,7 +916,8 @@ const TONE_RANK = { buy: 0, watch: 1, sell: 2, hold: 3 };
 function rowRank(it) {
   if (it.status !== "ok") return 4;
   if (it.dataStale) return 5;
-  return TONE_RANK[it.decision.tone] == null ? 3 : TONE_RANK[it.decision.tone];
+  const d = liveDec(it) || it.decision;
+  return TONE_RANK[d.tone] == null ? 3 : TONE_RANK[d.tone];
 }
 function zlDist(it) {
   const zl = (it.metrics || {}).zlSub1;
@@ -966,7 +998,12 @@ function renderList() {
     const wTag = act
       ? `<i class="tag ${tone}"><span class="tfw">周线</span>${esc(plainWord(act.word))}</i>${tTag}`
       : (tent ? tTag : (s ? "" : `<i class="tag none"><span class="tfw">周线</span>无</i>`));
-    const band = ok ? bandText(d.band) : "—";
+    const dd = liveDec(it) || d;                 // 盘中：按实时口径给仓位
+    const band = ok ? bandText(dd.band) : "—";
+    const rd = remainDays();
+    const dayTxt = isIntra() && ok
+      ? ` · <span class="dayw ${rd >= 3 ? "strong" : rd === 2 ? "mid" : "weak"}">本周还剩 ${rd} 个交易日</span>`
+      : "";
     const posCls = !ok ? "hold" : d.tone === "sell" ? "sell" : d.tone === "watch" ? "warn" : d.tone === "buy" ? "" : "hold";
     const actCls = !ok ? "hold" : d.tone === "sell" ? "sell" : d.tone === "watch" ? "warn" : d.tone === "buy" ? "buy" : "hold";
     const arrow = g.dir === "向下" ? "↓" : g.dir === "向上" ? "↑" : "→";
@@ -976,10 +1013,10 @@ function renderList() {
     const distTxt = state.sort === "dist" && isFinite(dist) ? ` · 距阈值 ${num(dist, 1)}` : "";
     const meta = ok
       ? (act
-        ? `<b class="act ${actCls}">${esc(d.action)}</b> · 强度 ${num(act.strength, 0)} · ${mmdd(act.barTime)}${distTxt}`
+        ? `<b class="act ${actCls}">${esc(dd.action)}</b> · 强度 ${num(act.strength, 0)} · ${mmdd(act.barTime)}${distTxt}${dayTxt}`
         : s
-          ? `<b class="act hold">${esc(d.action)}</b> · 上次${plainWord(s.word)} ${mmdd(s.barTime)}${distTxt}`
-          : `<b class="act hold">${esc(d.action)}</b> · 闸门${esc(g.dir || "—")}${distTxt}`)
+          ? `<b class="act hold">${esc(dd.action)}</b> · 上次${plainWord(s.word)} ${mmdd(s.barTime)}${distTxt}`
+          : `<b class="act hold">${esc(dd.action)}</b> · 闸门${esc(g.dir || "—")}${distTxt}`)
       : esc(it.reason || "数据不足");
     return `<button class="lrow" data-code="${it.code}">
       <div class="lr1"><b>${it.code}</b><span class="nm">${esc(it.name)}</span>

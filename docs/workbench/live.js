@@ -491,6 +491,33 @@
         .sort((a, b) => a.i - b.i)
         .map(m => Object.assign({}, m, { i: m.i - start }));
     });
+    // 实时口径（与 engine.py 同口径）：把最后一根未收盘 K 线也算进去
+    let liveEv = null;
+    events.filter(e => e.indicator === "tdx_sub1_event" || e.indicator === "tdx_sub2_event")
+      .forEach(e => {
+        if (!liveEv || e.i > liveEv.i ||
+            (e.i === liveEv.i && (e.strength > liveEv.strength ||
+             (e.indicator === "tdx_sub1_event" && liveEv.indicator !== "tdx_sub1_event")))) liveEv = e;
+      });
+    let liveDecision = null, liveSignal = null;
+    if (liveEv) {
+      const ageL = (n - 1) - liveEv.i;
+      const expL = ageL > ttl;
+      const w = liveEv.word, sd = liveEv.side;
+      liveSignal = { word: w, side: sd, strength: liveEv.strength, barTime: liveEv.barTime,
+        indicator: liveEv.indicator, ageBars: ageL, expired: expL, state: expL ? "expired" : "fresh" };
+      if (expL) {
+        liveDecision = { action: "无新信号", band: null, tone: "hold", executable: false, reason: "已过有效期" };
+      } else if (sd === "buy") {
+        liveDecision = gate.veto
+          ? { action: "观察", band: [0, 0], tone: "watch", executable: false, reason: "月线闸门否决" }
+          : { action: "建仓", band: (w === "倍买" || w === "买2") ? [8, 12] : [4, 8],
+              tone: "buy", executable: true, reason: "月线闸门放行" };
+      } else {
+        liveDecision = { action: "减仓", band: [0, 2], tone: "sell", executable: true, reason: "周线卖点" };
+      }
+    }
+
     // 盘中临时判断（与 engine.py 同口径）：最后一根未收盘上的信号只作提示
     const tentList = events.filter(e => !e.confirmed && e.i === n - 1);
     let tentative = null;
@@ -506,7 +533,7 @@
       };
     }
     const item = {
-      code, name, status: "ok", tentative,
+      code, name, status: "ok", tentative, liveDecision, liveSignal,
       weekly: weeklyPayload, monthly: monthlyPayload, marks: sliceMarks,
       metrics: {
         barTime: bt(lastConfirmed), close: round(c[lastConfirmed]),

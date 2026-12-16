@@ -478,6 +478,22 @@ def analyze(code, name, weekly, monthly, cfg, now, source, fetch_note="",
         }
     else:
         item["tentative"] = None
+    # 实时口径：把最后一根（可能未收盘）也当依据算一次，供清单排序与仓位展示
+    live_ev = None
+    for e in events:
+        if e["indicator"] not in ("tdx_sub1_event", "tdx_sub2_event"):
+            continue
+        if (live_ev is None or e["i"] > live_ev["i"] or
+                (e["i"] == live_ev["i"] and (e["strength"] > live_ev["strength"] or
+                 e["indicator"] == "tdx_sub1_event"))):
+            live_ev = e
+    if live_ev is not None:
+        age_live = (n - 1) - live_ev["i"]
+        ldec, lsig = _decide(item, live_ev, gate, age_live > ttl, age_live, ttl,
+                             structure, sub2, zl_sub1, n - 1)
+        item["liveDecision"], item["liveSignal"] = ldec, lsig
+    else:
+        item["liveDecision"], item["liveSignal"] = None, None
     item.pop("_posText", None)
     # 月线闸门否决 → trend_filter 行（保留原始买点，供事后统计）
     if latest and latest["side"] == "buy" and gate["veto"] and not expired:
