@@ -1,134 +1,134 @@
 {
   "as_of": "2026-12-16",
   "source": "real",
-  "M_t": 46.6,
+  "M_t": 48.1,
   "generated_by": "sector_rollup.py",
   "note": "由 crowding_system 单 ETF 输出聚合而成（真实拥挤度）。ETF→板块映射见脚本顶部 ETF_MAP，请按你的 ETF 池校准。网页需经 http(s) 访问。",
   "sectors": {
     "semi": {
-      "C": 51.4,
+      "C": 47.2,
       "signal": "watch",
-      "p": 71.4,
+      "p": 52.4,
       "regime": "neutral"
-    },
-    "cons_def": {
-      "C": 75.6,
-      "signal": "sell",
-      "p": 100.0,
-      "regime": "high"
-    },
-    "baijiu": {
-      "C": 75.6,
-      "signal": "sell",
-      "p": 100.0,
-      "regime": "high"
     },
     "tech": {
-      "C": 51.2,
-      "signal": "watch",
-      "p": 66.7,
-      "regime": "neutral"
-    },
-    "hstech": {
-      "C": 48.5,
+      "C": 48.9,
       "signal": "watch",
       "p": 57.1,
       "regime": "neutral"
     },
+    "baijiu": {
+      "C": 79.3,
+      "signal": "sell",
+      "p": 95.2,
+      "regime": "high"
+    },
+    "cons_def": {
+      "C": 80.2,
+      "signal": "sell",
+      "p": 100.0,
+      "regime": "high"
+    },
+    "hstech": {
+      "C": 51.1,
+      "signal": "watch",
+      "p": 71.4,
+      "regime": "neutral"
+    },
     "small": {
-      "C": 44.3,
+      "C": 45.1,
       "signal": "watch",
       "p": 47.6,
       "regime": "neutral"
     },
     "fin": {
-      "C": 31.5,
+      "C": 31.9,
       "signal": "buy",
-      "p": 23.8,
+      "p": 9.5,
       "regime": "neutral"
     },
     "resource": {
-      "C": 27.8,
+      "C": 32.9,
       "signal": "buy",
-      "p": 4.8,
+      "p": 19.0,
       "regime": "neutral"
     },
     "realestate": {
-      "C": 60.8,
+      "C": 60.2,
       "signal": "sell",
-      "p": 85.7,
+      "p": 81.0,
       "regime": "neutral"
     },
     "dividend": {
-      "C": 53.0,
+      "C": 51.1,
       "signal": "watch",
-      "p": 76.2,
+      "p": 71.4,
       "regime": "neutral"
     },
     "med_etf": {
-      "C": 51.1,
+      "C": 51.8,
       "signal": "watch",
-      "p": 57.1,
+      "p": 71.4,
       "regime": "neutral"
     },
     "util": {
       "C": 31.4,
       "signal": "buy",
-      "p": 14.3,
+      "p": 9.5,
       "regime": "neutral"
     },
     "gold": {
-      "C": 47.7,
+      "C": 50.2,
       "signal": "watch",
-      "p": 47.6,
+      "p": 57.1,
       "regime": "neutral"
     },
     "cash": {
-      "C": 67.0,
+      "C": 66.5,
       "signal": "sell",
-      "p": 90.5,
+      "p": 85.7,
       "regime": "high"
     },
     "mil": {
-      "C": 35.4,
+      "C": 37.5,
+      "signal": "watch",
+      "p": 23.8,
+      "regime": "neutral"
+    },
+    "hs300": {
+      "C": 38.1,
       "signal": "watch",
       "p": 33.3,
       "regime": "neutral"
     },
-    "hs300": {
-      "C": 37.7,
-      "signal": "watch",
-      "p": 38.1,
-      "regime": "neutral"
-    },
     "pv": {
-      "C": 34.1,
+      "C": 36.2,
       "signal": "watch",
-      "p": 28.6,
-      "regime": "neutral"
-    },
-    "li": {
-      "C": 29.5,
-      "signal": "buy",
-      "p": 9.5,
+      "p": 19.0,
       "regime": "neutral"
     },
     "nev": {
-      "C": 36.6,
+      "C": 43.8,
       "signal": "watch",
       "p": 38.1,
       "regime": "neutral"
     },
+    "li": {
+      "C": 38.0,
+      "signal": "watch",
+      "p": 33.3,
+      "regime": "neutral"
+    },
     "nasdaq": {
-      "C": 29.7,
+      "C": 28.8,
       "signal": "buy",
-      "p": 14.3,
+      "p": 4.8,
       "regime": "neutral"
     },
     "hk_growth": {
-      "C": 58.8,
+      "C": 60.8,
       "signal": "sell",
-      "p": 81.0,
+      "p": 85.7,
       "regime": "neutral"
     }
   }
