@@ -1,0 +1,52 @@
+{
+  "universe_candidates": [
+    "/workspace/etf-universe/etfs_clean.json",
+    "/workspace/repo/scripts/etfs.json"
+  ],
+  "source": "tencent:ifzq:qfq",
+  "fetch": {
+    "weekly_count": 800,
+    "monthly_count": 400,
+    "retries": 3,
+    "workers": 4,
+    "min_ok": 30
+  },
+  "indicators": {
+    "main": {
+      "buy_rail_n": 32,
+      "sell_rail_n": 20,
+      "buy_adj": -0.1,
+      "sell_adj": 0.08
+    },
+    "sub1": {
+      "buy": -70,
+      "buy2": -85,
+      "sell": 68,
+      "sell2": 85
+    },
+    "sub2": {
+      "strength_thr": 33,
+      "rsi_lt": 30,
+      "pos_low": 0.2,
+      "pos_deep": 0.1
+    },
+    "gate": {
+      "ma_n": 12,
+      "slope_months": 3,
+      "slope_eps": 0.5
+    }
+  },
+  "chart": {
+    "weekly_bars": 96,
+    "monthly_bars": 60
+  },
+  "ttl_bars": {
+    "W": 4
+  },
+  "freshness": {
+    "warn_hours": 96,
+    "error_hours": 336,
+    "ref_warn_days": 7,
+    "ref_error_days": 30
+  }
+}

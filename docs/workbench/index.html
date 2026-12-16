@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="周线信号台">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="description" content="周线信号台：周线买卖点、月线闸门、数据新鲜度，离线可读">
+<title>周线信号台</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="offline" id="offline" hidden></div>
+
+<header class="top">
+  <div class="hd">
+    <div>
+      <div class="kicker">周线信号台</div>
+      <h1 id="pageTitle">今日决策</h1>
+    </div>
+    <div class="hd-r"><b id="todayText">—</b><span id="phaseText">—</span></div>
+  </div>
+  <div class="fresh" id="fresh"></div>
+  <div class="statusline" id="statusline"></div>
+</header>
+
+<section class="page on" id="p-today">
+  <div class="picker" id="picker"></div>
+  <div class="wrap" id="todayWrap"></div>
+  <p class="foot-note">
+    周线出买卖点（清单里的「周线 买入/卖出」），月线只做方向闸门（「月线 ↑/↓/→」），主图只做结构（滞后 9/15 周）。
+    上市不足 60 根的标的照常算、照常出信号，只在行内标「样本不足 N 根 · 仅供参照」：
+    POS250 改用上市以来分位，月线不足时缩短均线与斜率窗口。原始指标名（定买、买2、定卖、卖2、买、卖）只在括号或展开里出现。
+  </p>
+</section>
+
+<section class="page" id="p-list">
+  <div class="filters" id="filters"></div>
+  <div class="list" id="listWrap"></div>
+  <p class="foot-note">
+    默认只显示有当前信号的行（建仓 / 观察 / 减仓），「无信号」不混在里面，点顶部「无信号」才单独列出。
+    排序默认按可执行度：建仓 → 观察 → 减仓，同档按强度从重到轻；顶部可切换「可执行度 / 强度 / 阈值距离」。
+    标签写的是看得懂的说法：周线 买入/卖出（原名定买/定卖）、月线 ↑/↓ 是方向闸门。
+  </p>
+</section>
+
+<section class="page" id="p-records">
+  <div class="sum" id="sum"></div>
+  <div class="rec" id="recs"></div>
+  <div class="wrap">
+    <div class="acts">
+      <button class="btn primary" id="addbtn">＋ 记一笔</button>
+      <button class="btn ghost" id="exportbtn">导出 CSV</button>
+    </div>
+    <div class="acts" style="margin-top:6px">
+      <button class="btn ghost" id="backupbtn">备份 JSON</button>
+      <button class="btn ghost" id="importbtn">导入 CSV/JSON</button>
+      <input type="file" id="importfile" accept=".csv,.json,text/csv,application/json" hidden>
+    </div>
+    <div class="form" id="form">
+      <div class="frow2">
+        <label>日期<input type="date" id="f-date"></label>
+        <label>方向<select id="f-act"><option value="buy">买入</option><option value="sell">卖出</option></select></label>
+      </div>
+      <div class="frow2">
+        <label>代码<select id="f-code"></select></label>
+        <label>价格<input type="number" id="f-price" step="0.001" inputmode="decimal" placeholder="0.000"></label>
+      </div>
+      <div class="frow2">
+        <label>数量<input type="number" id="f-qty" step="100" inputmode="numeric" placeholder="按份"></label>
+        <label>偏离闸门<select id="f-dev"><option value="">否</option><option value="1">是 · 记一笔</option></select></label>
+      </div>
+      <div class="frow2"><label>理由<input type="text" id="f-note" placeholder="一句话，例：定买后首笔 1/2 仓"></label></div>
+      <button class="btn primary" id="savebtn">保存到本机</button>
+    </div>
+    <div class="review" id="review"></div>
+    <p class="foot-note">
+      台账只存本机浏览器，不上传、不参与信号计算。换手机或清了缓存：先「备份 JSON」再「导入 CSV/JSON」即可整份恢复；
+      导出的 CSV 也能直接导回（表头按名字识别，重复记录自动跳过）。复盘按月汇总：记了几笔、信号执行了几个、按信号做的盈亏。
+    </p>
+  </div>
+</section>
+
+<nav>
+  <button data-tab="today" class="on" aria-label="今日决策">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V9m5 10V5m5 14v-7m5 7V8"/></svg>
+    今日决策
+  </button>
+  <button data-tab="list" aria-label="信号清单">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+    信号清单
+  </button>
+  <button data-tab="records" aria-label="买卖台账">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/></svg>
+    买卖台账
+  </button>
+</nav>
+
+<script src="live.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

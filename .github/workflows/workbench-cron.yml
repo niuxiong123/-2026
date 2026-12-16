@@ -1,0 +1,140 @@
+name: workbench-data
+
+# 每周五 15:20（北京时间）重建周线信号；只在构建成功 + 数据校验通过时提交。
+# 产出仍是静态文件（docs/workbench/data.json），GitHub Pages 自动发布，手机打开即最新。
+on:
+  schedule:
+    - cron: "20 7 * * 5"   # UTC 07:20 = 北京 15:20（GitHub 定时可能延迟 5–30 分钟）
+  workflow_dispatch:        # 手动补跑
+    inputs:
+      reason:
+        description: 手动触发原因（可选）
+        required: false
+        default: 手动补跑
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: workbench-data
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖
+        run: python3 -m pip install --quiet numpy
+
+      - name: 恢复行情缓存（抓取失败时沿用上一版并标红）
+        uses: actions/cache@v4
+        with:
+          path: docs/workbench/scripts/cache
+          key: workbench-bars-${{ github.run_id }}
+          restore-keys: workbench-bars-
+
+      - name: 抓数 + 算指标 + 写 data.json
+        env:
+          WORKBENCH_UNIVERSE: docs/workbench/scripts/etfs.json
+          WB_OUT: docs/workbench
+        run: |
+          set -euo pipefail
+          python3 docs/workbench/scripts/build.py 2>&1 | tee /tmp/build.log
+
+      - name: 校验数据（不合格就不提交）
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' 2>&1 | tee -a /tmp/build.log
+          import json, sys
+          from datetime import datetime, timedelta, timezone
+
+          BJ = timezone(timedelta(hours=8))
+          d = json.load(open("docs/workbench/data.json", encoding="utf-8"))
+          m, items, order = d["meta"], d["items"], d["order"]
+
+          def die(msg):
+              print("校验失败：", msg)
+              sys.exit(1)
+
+          if len(items) < 40:
+              die("标的只有 %d 只" % len(items))
+          if len(order) != len(items):
+              die("order 与 items 数量不一致")
+          ok = m.get("fetch", {}).get("ok", 0)
+          if ok < int(m.get("fetch", {}).get("minOk", 30)):
+              die("取数成功 %d < minOk" % ok)
+          gen = datetime.fromisoformat(m["generated_at"])
+          if datetime.now(BJ) - gen > timedelta(days=3):
+              die("generated_at 过旧：%s" % m["generated_at"])
+          last = (m.get("bars") or {}).get("weeklyLast")
+          if not last:
+              die("没有 weeklyLast")
+          conf = (m.get("bars") or {}).get("weeklyConfirmed")
+          if not conf:
+              die("没有 weeklyConfirmed")
+          bad = [c for c in order if "decision" not in items.get(c, {})]
+          if bad:
+              die("缺 decision：%s" % ",".join(bad[:5]))
+          n_buy = sum(1 for it in items.values()
+                      if it.get("status") == "ok"
+                      and it["decision"]["tone"] in ("buy", "sell"))
+          print("校验通过：%d 只 · 取数成功 %d · 可执行 %d · 周线确认 %s · 行情 %s"
+                % (len(items), ok, n_buy, conf, last))
+          PY
+
+      - name: 提交数据（仅 data.json / signals.json）
+        id: commit
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/workbench/data.json docs/workbench/signals.json
+          if git diff --cached --quiet; then
+            echo "数据没有变化，跳过提交"
+            echo "changed=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          STAMP=$(TZ=Asia/Shanghai date +'%Y-%m-%d %H:%M')
+          git commit -m "chore(workbench): 周线数据 $STAMP"
+          git push
+          echo "changed=1" >> "$GITHUB_OUTPUT"
+
+      - name: 失败自动开 Issue
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            let log = '';
+            try { log = fs.readFileSync('/tmp/build.log', 'utf8').slice(-3500); } catch (e) {}
+            const title = '工作台数据更新失败（需要人工看一眼）';
+            const body = [
+              `运行：${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`,
+              '',
+              '可能原因：腾讯行情接口不可用 / 返回结构变化 / 数据校验不通过。',
+              '**本轮没有提交新数据**，线上仍是上一版（页面会显示数据时间）。',
+              '',
+              '```', log || '（没有日志）', '```',
+            ].join('\n');
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open',
+            });
+            const same = open.data.find(i => i.title === title);
+            if (same) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo,
+                issue_number: same.number, body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner, repo: context.repo.repo, title, body,
+              });
+            }
