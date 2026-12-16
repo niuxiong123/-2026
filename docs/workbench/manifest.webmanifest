@@ -1,6 +1,6 @@
 {
-  "name": "周线信号台",
-  "short_name": "信号台",
+  "name": "沐霖投资工作台",
+  "short_name": "沐霖工作台",
   "description": "周线买卖点、月线闸门与数据新鲜度，离线可读",
   "lang": "zh-CN",
   "start_url": "./",
@@ -10,7 +10,17 @@
   "background_color": "#FFFFFF",
   "theme_color": "#FFFFFF",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
   ]
 }

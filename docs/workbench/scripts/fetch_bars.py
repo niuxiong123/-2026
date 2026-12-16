@@ -159,6 +159,32 @@ def fetch_one(code, cfg):
     return code, out
 
 
+INDEX_PROBE = "sh000001"
+
+
+def index_last_date():
+    """上证指数最近一根日线的日期（判断今天开不开市）。"""
+    rows = sina_daily(INDEX_PROBE, 10)
+    if rows:
+        return rows[-1][0]
+    for _ in range(2):
+        rows = parse_kline(INDEX_PROBE, "day", 10)
+        if rows:
+            return rows[-1][0]
+    return None
+
+
+def market_open_today(now=None):
+    """(今天是否开市, 指数最后一根日期)。取不到指数时按开市处理。"""
+    now = now or now_bj()
+    if os.environ.get("WB_FORCE_HOLIDAY") == "1":
+        return False, now.date().isoformat()
+    d = index_last_date()
+    if not d:
+        return True, None
+    return (d == now.date().isoformat()), d
+
+
 def load_cache():
     try:
         with open(CACHE, encoding="utf-8") as fh:

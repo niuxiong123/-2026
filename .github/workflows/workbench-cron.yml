@@ -49,12 +49,21 @@ jobs:
           restore-keys: workbench-bars-
 
       - name: 抓数 + 算指标 + 写 data.json
+        id: build
         env:
           WORKBENCH_UNIVERSE: docs/workbench/scripts/etfs.json
           WB_OUT: docs/workbench
         run: |
-          set -euo pipefail
+          set +e
+          set -o pipefail
           python3 docs/workbench/scripts/build.py 2>&1 | tee /tmp/build.log
+          code=$?
+          if [ "$code" = "2" ]; then
+            echo "今日休市，跳过数据重建"
+            echo "holiday=1" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          exit "$code"
 
       - name: 校验数据（不合格就不提交）
         run: |
@@ -103,7 +112,10 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/workbench/data.json docs/workbench/signals.json
+          git add docs/workbench/calendar.json
+          if [ "${{ steps.build.outputs.holiday }}" != "1" ]; then
+            git add docs/workbench/data.json docs/workbench/signals.json
+          fi
           if git diff --cached --quiet; then
             echo "数据没有变化，跳过提交"
             echo "changed=0" >> "$GITHUB_OUTPUT"

@@ -148,6 +148,16 @@ def rank_key(item):
 
 def main():
     cfg = fetch_bars.load_config()
+    now0 = now_bj()
+    trading, idx_date = fetch_bars.market_open_today(now0)
+    os.makedirs(APP, exist_ok=True)
+    write_atomic(os.path.join(APP, "calendar.json"), {
+        "schema": 1, "date": now0.date().isoformat(), "trading": trading,
+        "indexLast": idx_date, "checked_at": now0.isoformat(timespec="seconds"),
+    })
+    if not trading:
+        print("今日休市（上证指数最后一根 %s）：不重建、不覆盖线上数据" % idx_date)
+        return 2
     uni, uni_path = universe.load(cfg)
     print("标的池 %d 只：%s" % (len(uni), uni_path))
 

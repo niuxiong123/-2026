@@ -1,8 +1,8 @@
-/* 周线信号台 Service Worker
+/* 沐霖投资工作台 Service Worker
  * 壳与数据分开处理：页面资源缓存优先，data.json 网络优先（3.5 秒超时）失败回落缓存。
  * 改了页面文件记得把 CACHE 版本号 +1，否则手机仍用旧壳。
  */
-const CACHE = "workbench-v5";
+const CACHE = "workbench-v6";
 const SHELL = [
   "./", "./index.html", "./styles.css", "./app.js",
   "./manifest.webmanifest", "./icons/icon-192.png", "./icons/icon-512.png"

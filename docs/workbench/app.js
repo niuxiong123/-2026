@@ -1,4 +1,4 @@
-/* 周线信号台 · 前端只渲染，不算信号、不算仓位 */
+/* 沐霖投资工作台 · 前端只渲染，不算信号、不算仓位 */
 const $ = s => document.querySelector(s);
 const STORE = "workbench.data.v1";
 const state = {
@@ -6,6 +6,7 @@ const state = {
   show: { main: true, sub1: true, sub2: true }, filter: "sig", sort: "act",
 };
 let DATA = null, OFFLINE = false, CACHE_TS = null, FATAL = "";
+let CAL = null;   // 服务端写的交易日历：{date, trading, indexLast}
 const LIVE = { updating: false, progress: { done: 0, total: 0, fail: 0 }, error: "", at: null };
 const LIVE_KEY = "workbench.live.v1";
 
@@ -124,6 +125,9 @@ async function loadData() {
     const d = await res.json();
     if (!d || !d.items) throw new Error("数据格式不对");
     DATA = d; OFFLINE = false;
+    fetch("calendar.json?ts=" + Date.now(), { cache: "no-store" })
+      .then(r => r.ok ? r.json() : null).then(c => { CAL = c; renderStatus(); modeBar(); })
+      .catch(() => {});
     try {
       localStorage.setItem(STORE, JSON.stringify({ ts: Date.now(), data: d }));
     } catch (e) { /* 缓存写不进去不影响看 */ }
@@ -173,10 +177,20 @@ function freshnessChips() {
   $("#fresh").innerHTML = chips.join("");
 }
 
+const isHoliday = () => !!(CAL && CAL.trading === false && CAL.date === bjDate());
 function modeBar() {
   const el = $("#modebar");
   if (!el || !DATA) return;
   const m = DATA.meta || {};
+  if (isHoliday()) {
+    el.hidden = false;
+    el.classList.remove("on");
+    el.classList.add("holiday");
+    el.innerHTML = `<b>今日休市</b> · 显示上一交易日（${esc(String(((m.bars || {}).weeklyLast) || "").slice(5, 10))}）的收盘数据，` +
+      `信号按已收盘口径，不产生盘中变化`;
+    return;
+  }
+  el.classList.remove("holiday");
   if (m.mode !== "intraday") { el.hidden = true; el.classList.remove("on"); return; }
   const t = String(((m.bars || {}).weeklyLast) || "").slice(5, 16).replace("T", " ");
   el.hidden = false;
@@ -934,9 +948,10 @@ function renderList() {
       月线只做方向闸门，不出买卖点。</div>
   </div>`;
   const feedT = String((LIVE.at || (DATA.meta.bars || {}).weeklyLast || "")).slice(11, 16);
-  const feed = `<div class="lfeed${isIntra() ? " intra" : ""}">
-    <b>${isIntra() ? "盘中口径" : "收盘口径"}</b>
-    <span>取自 ${esc(feedT || "—")}${isIntra() ? " · 本周 K 线未收盘" : " · 周线已确认"}</span>
+  const hol = isHoliday();
+  const feed = `<div class="lfeed${hol ? "" : isIntra() ? " intra" : ""}">
+    <b>${hol ? "休市口径" : isIntra() ? "盘中口径" : "收盘口径"}</b>
+    <span>取自 ${esc(feedT || "—")}${hol ? " · 上一交易日收盘" : isIntra() ? " · 本周 K 线未收盘" : " · 周线已确认"}</span>
     <button class="lrbtn" id="lrefresh">${LIVE.updating ? "更新中" : "刷新"}</button>
   </div>`;
   $("#listWrap").innerHTML = sorts + feed + viewLine + hint + (rows.length ? rows.map(it => {
