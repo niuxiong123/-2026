@@ -1100,6 +1100,15 @@ function renderReview(list) {
   const pm = pnl.byMonth[cur] || { sig: 0, self: 0, closes: 0 };
   const nBuySig = curSigs.filter(s => s.side === "buy").length;
 
+  if (!list.length) {
+    $("#review").innerHTML = `<h3>复盘 · ${monCN(cur) || cur}</h3>
+      <p>这个月还没有记录。周线信号 <b>${curSigs.length}</b> 个（买 ${nBuySig} / 卖 ${curSigs.length - nBuySig}）。</p>
+      <p>下单后点「＋ 记一笔」，填价格、数量、一句理由；月底这里会算出「听了几个信号、按信号做的盈亏」。
+        周线信号一两周才一个，记一笔约 30 秒。</p>
+      <p class="rv-n">台账只在本机浏览器；换手机前先「备份 JSON」，或用「导出台账 CSV」发给自己。</p>`;
+    return;
+  }
+
   const months = [...new Set(list.map(r => monOf(r.date)))].sort().reverse().slice(0, 6);
   const rows = months.map(m => {
     const recs = list.filter(r => monOf(r.date) === m);
