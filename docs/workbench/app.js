@@ -173,6 +173,18 @@ function freshnessChips() {
   $("#fresh").innerHTML = chips.join("");
 }
 
+function modeBar() {
+  const el = $("#modebar");
+  if (!el || !DATA) return;
+  const m = DATA.meta || {};
+  if (m.mode !== "intraday") { el.hidden = true; el.classList.remove("on"); return; }
+  const t = String(((m.bars || {}).weeklyLast) || "").slice(5, 16).replace("T", " ");
+  el.hidden = false;
+  el.classList.add("on");
+  el.innerHTML = `<b>盘中预览</b> · 本周 K 线还没收盘（${esc(t)}）· 信号可能变` +
+    `，收盘后（周五 15:30）的确认版会自动覆盖`;
+}
+
 function headerMeta() {
   const m = DATA.meta;
   $("#todayText").textContent = `${bjDate()} ${bjWeekday()}`;
@@ -1122,6 +1134,25 @@ function renderReview(list) {
     <p class="rv-n">信号口径：副图一/副图二的周线信号（主图结构不算，最近约两年）；「没执行」含你主动放弃的和被月线闸门挡下的。</p>`;
 }
 
+/* 优先走系统分享（可直接发微信/邮件），不支持则下载并提示去哪找 */
+async function sendFile(blob, name, label) {
+  const file = (typeof File === "function") ? new File([blob], name, { type: blob.type }) : null;
+  if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: name, text: label });
+      return;
+    } catch (e) {
+      if (e && e.name === "AbortError") return;
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  alert(`已下载 ${name}\n在手机的「文件 / 下载」里，用微信或邮件发出去即可。`);
+}
+
 function fillForm() {
   const sel = $("#f-code");
   sel.innerHTML = (DATA ? DATA.order : []).map(c =>
@@ -1163,7 +1194,7 @@ function bindRecords() {
     $("#f-price").value = ""; $("#f-qty").value = ""; $("#f-note").value = "";
     $("#f-dev").value = "";
   };
-  $("#exportbtn").onclick = () => {
+  $("#exportbtn").onclick = async () => {
     const list = loadLedger();
     if (!list.length) { alert("还没有记录可导出"); return; }
     const head = "日期,代码,名称,方向,价格,数量,金额,偏离闸门,关联信号,信号日期,信号档位,备注\n";
@@ -1176,22 +1207,14 @@ function bindRecords() {
       '"' + String(r.note || "").replace(/"/g, '""') + '"',
     ].join(",")).join("\n");
     const blob = new Blob(["\ufeff" + head + body], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `台账-${todayISO()}.csv`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    await sendFile(blob, `台账-${todayISO()}.csv`, "台账 CSV");
   };
   $("#backupbtn").onclick = () => {
     const list = loadLedger();
     const blob = new Blob([JSON.stringify({
       version: 1, exportedAt: new Date().toISOString(), records: list,
     }, null, 1)], { type: "application/json;charset=utf-8" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `台账备份-${todayISO()}.json`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    sendFile(blob, `台账备份-${todayISO()}.json`, "台账 JSON 备份");
   };
   $("#importbtn").onclick = () => $("#importfile").click();
   $("#importfile").onchange = e => {
@@ -1328,6 +1351,7 @@ function render() {
   }
   freshnessChips();
   renderStatus();
+  modeBar();
   headerMeta();
   renderPicker();
   renderToday();

@@ -32,6 +32,12 @@ h1{font-size:18.5px;letter-spacing:-.2px;line-height:1.15;margin-top:1px}
 .f.stale{color:var(--up);border-color:#F1C9C9;background:#FDF0F0}
 .f.stale i{background:var(--up)}
 
+/* 盘中预览提示（14:05 盘中版） */
+.modebar{display:none}
+.modebar.on{display:block;background:#FFF4E2;border-bottom:1px solid #F0D9AE;color:#6B3F00;
+  font-size:10.5px;font-weight:700;line-height:1.45;padding:5px 14px}
+.modebar b{color:#8A5300}
+
 /* 状态条 */
 .statusline{display:flex;align-items:center;gap:6px;padding:4px 14px 6px;
   font-size:10.5px;color:var(--muted);border-top:1px solid var(--soft);min-height:22px}

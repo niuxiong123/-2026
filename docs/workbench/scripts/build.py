@@ -204,6 +204,8 @@ def main():
             "generated_at": now.isoformat(timespec="seconds"),
             "source": cfg["source"],
             "sourceLabel": "腾讯 ifzq 前复权",
+            "mode": ("intraday" if any((it.get("weekly") or {}).get("partial")
+                                       for it in items.values() if it.get("weekly")) else "close"),
             "universe": {"path": uni_path, "count": len(uni)},
             "status": "partial" if (stale_codes or failed) else "ok",
             "bars": {
