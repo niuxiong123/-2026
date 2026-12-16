@@ -491,8 +491,22 @@
         .sort((a, b) => a.i - b.i)
         .map(m => Object.assign({}, m, { i: m.i - start }));
     });
+    // 盘中临时判断（与 engine.py 同口径）：最后一根未收盘上的信号只作提示
+    const tentList = events.filter(e => !e.confirmed && e.i === n - 1);
+    let tentative = null;
+    if (tentList.length) {
+      tentList.sort((a, b) => (a.indicator === "tdx_sub1_event" ? 0 : 1) -
+        (b.indicator === "tdx_sub1_event" ? 0 : 1) || b.strength - a.strength);
+      const e = tentList[0];
+      tentative = {
+        side: e.side, word: e.word, strength: Math.round(e.strength * 10) / 10,
+        barTime: e.barTime, indicator: e.indicator,
+        note: (e.side === "buy" && gate.veto) ? "盘中：月线向下，确认后仍会降为观察" : "盘中临时判断",
+        veto: !!(e.side === "buy" && gate.veto),
+      };
+    }
     const item = {
-      code, name, status: "ok",
+      code, name, status: "ok", tentative,
       weekly: weeklyPayload, monthly: monthlyPayload, marks: sliceMarks,
       metrics: {
         barTime: bt(lastConfirmed), close: round(c[lastConfirmed]),

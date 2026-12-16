@@ -855,12 +855,15 @@ function drawChart() {
 /* ---------- 清单 ---------- */
 /* 默认只看有当前信号的行；无信号/过期的不混进来，单独一个入口 */
 const FILTERS = [["sig", "有信号"], ["buy", "买"], ["sell", "卖"], ["none", "无信号"]];
+const isIntra = () => !!DATA && (DATA.meta || {}).mode === "intraday";
+const tentOf = it => (isIntra() && it.tentative) ? it.tentative : null;
 function matchFilter(it, k) {
-  const act = activeSignal(it);
-  if (k === "sig") return !!act;
-  if (k === "buy") return !!act && act.side === "buy";
-  if (k === "sell") return !!act && act.side === "sell";
-  return !act;                       // none：过期 / 从未有信号 / 数据不足
+  const act = activeSignal(it), tent = tentOf(it);
+  if (k === "sig") return !!act || !!tent;
+  const side = act ? act.side : (tent ? tent.side : null);
+  if (k === "buy") return side === "buy";
+  if (k === "sell") return side === "sell";
+  return !act && !tent;              // none：过期 / 从未有信号 / 数据不足
 }
 /* ---------- 排序：三种口径，默认与 build.py 的 order 一致 ---------- */
 const SORTS = [["act", "可执行度"], ["str", "强度"], ["dist", "阈值距离"]];
@@ -930,15 +933,24 @@ function renderList() {
     <div class="lh-row"><b>月线</b>↑ 放行买点 · ↓ 否决买点 · → 走平不否决（阈值 ±${eps}%）。
       月线只做方向闸门，不出买卖点。</div>
   </div>`;
-  $("#listWrap").innerHTML = sorts + viewLine + hint + (rows.length ? rows.map(it => {
+  const feedT = String((LIVE.at || (DATA.meta.bars || {}).weeklyLast || "")).slice(11, 16);
+  const feed = `<div class="lfeed${isIntra() ? " intra" : ""}">
+    <b>${isIntra() ? "盘中口径" : "收盘口径"}</b>
+    <span>取自 ${esc(feedT || "—")}${isIntra() ? " · 本周 K 线未收盘" : " · 周线已确认"}</span>
+    <button class="lrbtn" id="lrefresh">${LIVE.updating ? "更新中" : "刷新"}</button>
+  </div>`;
+  $("#listWrap").innerHTML = sorts + feed + viewLine + hint + (rows.length ? rows.map(it => {
     const ok = it.status === "ok";
     const s = it.signal, act = activeSignal(it), d = it.decision, g = it.gate || {};
     const tier = act ? tierCount(it, act) : 0;
     const tone = !ok ? "none" : act ? (g.veto && act.side === "buy" ? "watch" : act.side) : "none";
     // 过期信号不再打「过期」标：行内“无新信号 · 上次卖出 …”已说明，顶部也留了「过期」筛选
+    const tent = tentOf(it);
+    const tWord = tent ? (tent.side === "buy" ? "买" : "卖") : "";
+    const tTag = tent ? `<i class="tag intra" title="${esc(tent.note || "")}">盘中·未确认 ${tWord}</i>` : "";
     const wTag = act
-      ? `<i class="tag ${tone}"><span class="tfw">周线</span>${esc(plainWord(act.word))}</i>`
-      : (s ? "" : `<i class="tag none"><span class="tfw">周线</span>无</i>`);
+      ? `<i class="tag ${tone}"><span class="tfw">周线</span>${esc(plainWord(act.word))}</i>${tTag}`
+      : (tent ? tTag : (s ? "" : `<i class="tag none"><span class="tfw">周线</span>无</i>`));
     const band = ok ? bandText(d.band) : "—";
     const posCls = !ok ? "hold" : d.tone === "sell" ? "sell" : d.tone === "watch" ? "warn" : d.tone === "buy" ? "" : "hold";
     const actCls = !ok ? "hold" : d.tone === "sell" ? "sell" : d.tone === "watch" ? "warn" : d.tone === "buy" ? "buy" : "hold";
@@ -958,7 +970,8 @@ function renderList() {
       <div class="lr1"><b>${it.code}</b><span class="nm">${esc(it.name)}</span>
         ${wTag}
         <i class="tag ${g.dir === "向下" ? "watch" : "none"}" title="${gateTip}">月线${arrow}</i>
-        ${it.dataStale ? '<i class="tag stale">数据过期</i>' : ""}
+        ${it.dataStale ? '<i class="tag stale">数据非最新</i>' : ""}
+        ${it.sourceFallback ? '<i class="tag watch">备用源</i>' : ""}
       </div>
       <div class="lr2">
         <span class="meter"><i class="${act ? (act.side === "sell" ? "g" : "b") + tier : ""}"
@@ -1338,7 +1351,13 @@ function setTab(tab) {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   if (DATA) {
     headerMeta();
-    if (tab === "list") { renderFilters(); renderList(); }
+    if (tab === "list") {
+      renderFilters(); renderList();
+      if (isIntra() && !LIVE.updating && window.WB_LIVE) {
+        const age = Date.now() - (parseTime(LIVE.at) || 0);
+        if (!LIVE.at || age > 10 * 60000) setTimeout(refreshLive, 200);
+      }
+    }
     if (tab === "records") renderRecords();
   }
   history.replaceState(null, "", tab === "today" ? "#today" : "#" + tab);
@@ -1393,6 +1412,7 @@ function bind() {
       renderList();
       return;
     }
+    if (e.target.closest("#lrefresh")) { refreshLive(); return; }
     const b = e.target.closest(".lrow");
     if (!b) return;
     state.code = b.dataset.code;

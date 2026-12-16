@@ -464,6 +464,20 @@ def analyze(code, name, weekly, monthly, cfg, now, source, fetch_note="",
            "%.3f" % main["sell"][last_i] if main["sell"][last_i] == main["sell"][last_i] else "—"))
     decision, signal = _decide(item, latest, gate, expired, age, ttl,
                                structure, sub2, zl_sub1, last_i)
+    # 盘中（最后一根未收盘）临时判断：只提示，不算确认信号
+    tent = [e for e in events if not e["confirmed"] and e["i"] == n - 1]
+    if tent:
+        e = sorted(tent, key=lambda x: (0 if x["indicator"] == "tdx_sub1_event" else 1,
+                                        -x["strength"]))[0]
+        item["tentative"] = {
+            "side": e["side"], "word": e["word"], "strength": round(e["strength"], 1),
+            "barTime": e["barTime"], "indicator": e["indicator"],
+            "note": ("盘中：月线向下，确认后仍会降为观察"
+                     if (e["side"] == "buy" and gate.get("veto")) else "盘中临时判断"),
+            "veto": bool(e["side"] == "buy" and gate.get("veto")),
+        }
+    else:
+        item["tentative"] = None
     item.pop("_posText", None)
     # 月线闸门否决 → trend_filter 行（保留原始买点，供事后统计）
     if latest and latest["side"] == "buy" and gate["veto"] and not expired:

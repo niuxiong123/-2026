@@ -182,6 +182,7 @@ def main():
             sig_rows = []
         item["indexName"] = u.get("indexName") or ""
         item["dataStale"] = bool(e.get("notes"))
+        item["sourceFallback"] = (e.get("source") == "sina")
         if item["dataStale"]:
             stale_codes.append(code)
         items[code] = item
@@ -198,6 +199,7 @@ def main():
          if it.get("monthly") and it["monthly"].get("lastConfirmedDate")),
         default=None)
 
+    n_fallback = sum(1 for it in items.values() if it.get("sourceFallback"))
     payload = {
         "meta": {
             "schema": 1,
@@ -215,6 +217,7 @@ def main():
             },
             "fetch": {
                 "ok": len(ok),
+                "fallback": n_fallback,
                 "staleCodes": stale_codes,
                 "failed": failed,
                 "minOk": int(cfg["fetch"]["min_ok"]),

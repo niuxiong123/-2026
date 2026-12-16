@@ -53,6 +53,50 @@ def http_text(url, timeout=30):
         return ""
 
 
+SINA_API = ("https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+            "CN_MarketData.getKLineData")
+
+
+def sina_daily(symbol, count=1200):
+    """备用源：新浪日线（不复权）→ [[date, open, close, high, low, volume], ...]"""
+    url = "%s?symbol=%s&scale=240&ma=no&datalen=%d" % (SINA_API, symbol, count)
+    text = http_text(url)
+    if not text.strip().startswith("["):
+        return []
+    try:
+        rows = json.loads(text)
+    except Exception:
+        return []
+    out = []
+    for r in rows:
+        try:
+            out.append([r["day"], float(r["open"]), float(r["close"]),
+                        float(r["high"]), float(r["low"]), float(r["volume"])])
+        except (KeyError, TypeError, ValueError):
+            continue
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def _agg(daily, key):
+    """日线按周/月聚合：开=首日开、收=末日收、高低取极值、量累加、日期取最后交易日。"""
+    import datetime as _dt
+    groups = {}
+    for r in daily:
+        d = _dt.date.fromisoformat(r[0])
+        k = (d.isocalendar()[0], d.isocalendar()[1]) if key == "W" else (d.year, d.month)
+        if k not in groups:
+            groups[k] = {"o": r[1], "c": r[2], "h": r[3], "l": r[4], "v": r[5], "d": r[0]}
+        else:
+            g = groups[k]
+            g["c"], g["d"] = r[2], r[0]
+            g["h"] = max(g["h"], r[3])
+            g["l"] = min(g["l"], r[4])
+            g["v"] += r[5]
+    return [[g["d"], g["o"], g["c"], g["h"], g["l"], g["v"]]
+            for _, g in sorted(groups.items(), key=lambda kv: kv[1]["d"])]
+
+
 def parse_kline(symbol, period, count, fq="qfq"):
     """返回 [[date, open, close, high, low], ...]，失败为 []。"""
     url = "%s?param=%s,%s,,,%d,%s&_=%d" % (
@@ -89,14 +133,23 @@ def fetch_one(code, cfg):
     f = cfg["fetch"]
     out = {}
     errs = []
+    no_primary = os.environ.get("WB_DISABLE_TENCENT") == "1"
+    sina = None
     for key, period, count in (("weekly", "week", f["weekly_count"]),
                                ("monthly", "month", f["monthly_count"])):
         rows = []
-        for attempt in range(int(f["retries"])):
-            rows = parse_kline(symbol, period, count)
+        if not no_primary:
+            for attempt in range(int(f["retries"])):
+                rows = parse_kline(symbol, period, count)
+                if rows:
+                    break
+                time.sleep(0.8 + attempt * 0.8)
+        if not rows and f.get("backup_sina", True):
+            if sina is None:
+                sina = sina_daily(symbol, int(f.get("sina_days", 1200)))
+            rows = _agg(sina, "W" if period == "week" else "M") if sina else []
             if rows:
-                break
-            time.sleep(0.8 + attempt * 0.8)
+                out["source"] = "sina"
         if rows:
             out[key] = rows
         else:
@@ -131,7 +184,8 @@ def fetch_all(universe, cfg):
     stamp = now_bj().isoformat(timespec="seconds")
     with ThreadPoolExecutor(max_workers=int(cfg["fetch"]["workers"])) as ex:
         for code, got in ex.map(lambda c: fetch_one(c, cfg), jobs):
-            entry = {"fresh": True, "notes": [], "fetched": {}}
+            entry = {"fresh": True, "notes": [], "fetched": {},
+                     "source": got.get("source") or "tencent"}
             for key, label in (("weekly", "周线"), ("monthly", "月线")):
                 new_rows = got.get(key) or []
                 old_rows = cache.get(key, {}).get(code) or []

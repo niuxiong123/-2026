@@ -231,6 +231,15 @@ details[open] summary::after{content:"收起"}
   border:1px solid var(--rule);color:var(--muted);background:#fff;min-height:40px}
 .ft.on{background:var(--ink);border-color:var(--ink);color:#fff}
 .list{padding:0 14px}
+.lfeed{display:flex;align-items:center;gap:6px;padding:5px 0 7px;font-size:10px;color:var(--muted)}
+.lfeed b{font-size:10.5px;color:var(--ink);font-weight:800}
+.lfeed.intra b{color:var(--warn)}
+.lfeed.intra{color:var(--warn)}
+.lfeed span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lrbtn{flex:none;border:1px solid var(--rule);border-radius:6px;padding:2px 9px;min-height:26px;
+  font-size:10px;font-weight:800;background:#fff;color:var(--ink)}
+.tag.intra{border-color:#F0D9AE;background:var(--warnbg);color:var(--warn)}
+.tag.intra::before{content:"◔";margin-right:3px;font-size:9px}
 .sorts{display:flex;align-items:center;gap:5px;padding:2px 0 6px}
 .sorts .sl{font-size:9.5px;color:var(--muted);font-weight:800;flex:none;margin-right:1px}
 .sorts .st{flex:1;font-size:10.5px;font-weight:800;color:var(--muted);background:#fff;
