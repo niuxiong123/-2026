@@ -9,6 +9,10 @@ on:
     # 收盘确认版：工作日 15:30（北京）= 07:30 UTC，覆盖盘中版
     - cron: "30 7 * * 1-5"
   workflow_dispatch:        # 手动补跑
+  push:                     # 改了脚本或本文件就先跑一次（数据提交不会触发，避免循环）
+    paths:
+      - "docs/workbench/scripts/**"
+      - ".github/workflows/workbench-cron.yml"
     inputs:
       reason:
         description: 手动触发原因（可选）
