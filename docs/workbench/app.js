@@ -7,8 +7,20 @@ const state = {
 };
 let DATA = null, OFFLINE = false, CACHE_TS = null, FATAL = "";
 let CAL = null;   // 服务端写的交易日历：{date, trading, indexLast}
-const LIVE = { updating: false, progress: { done: 0, total: 0, fail: 0 }, error: "", at: null };
+const LIVE = {
+  updating: false, progress: { done: 0, total: 0, fail: 0 }, error: "",
+  at: null, atMs: 0, nextMs: 0, source: "", kind: "", okN: 0, totalN: 0, phaseUsed: "",
+  durMs: 0, fails: 0, forceFull: false,
+};
 const LIVE_KEY = "workbench.live.v1";
+const LIVE_API = [
+  ["腾讯实时快照", "https://qt.gtimg.cn/q=sh510300,sz159915",
+    "一次请求带全部标的（GBK 文本）", "access-control-allow-origin: *", true],
+  ["腾讯日线（周/月线前复权）", "https://web.ifzq.gtimg.cn/appstock/app/newfqkline/get?param=sh510300,week,,,400,qfq",
+    "打开页面时用它取周线/月线历史", "access-control-allow-origin: *", true],
+  ["新浪备用（快照）", "https://hq.sinajs.cn/list=sh510300",
+    "仅当腾讯失败时尝试；实测无 ACAO，浏览器直连会被拦", "无 access-control-allow-origin", false],
+];
 
 /* ---------- 工具 ---------- */
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => (
@@ -38,6 +50,23 @@ function bjWeekday() {
   return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", weekday: "long" })
     .format(new Date());
 }
+/* 北京时间 HH:MM:SS（不依赖系统时区） */
+function bjHMS(ms) {
+  const d = new Date((ms == null ? Date.now() : ms) + 8 * 3600e3);
+  return d.toISOString().slice(11, 19);
+}
+/* 交易时段只决定“多久拉一次”，不参与任何信号口径 */
+function marketPhase() {
+  if (CAL && CAL.date === bjDate() && CAL.trading === false) return "holiday";
+  const t = new Date(Date.now() + 8 * 3600e3);
+  const dow = t.getUTCDay(), mins = t.getUTCHours() * 60 + t.getUTCMinutes();
+  if (dow === 0 || dow === 6) return "holiday";
+  if ((mins >= 555 && mins < 695) || (mins >= 775 && mins < 910)) return "open";
+  return "closed";
+}
+const liveEvery = () => marketPhase() === "open" ? 60 : 300;
+const phaseText = () => marketPhase() === "open" ? "盘中" :
+  marketPhase() === "holiday" ? "休市" : "收盘后";
 
 function agoText(s) {
   const t = parseTime(s);
@@ -107,7 +136,15 @@ function mergeLiveCache() {
     if (c && c.data && c.data.items && c.data.meta) {
       const a = Date.parse(c.data.meta.generated_at) || 0;
       const b = Date.parse(DATA.meta.generated_at) || 0;
-      if (a > b) { DATA = c.data; LIVE.at = c.data.meta.generated_at; }
+      if (a > b) {
+        DATA = c.data;
+        LIVE.at = bjHMS(a);
+        LIVE.atMs = a;
+        LIVE.source = "上次会话抓取";
+        const sm = (c.data.meta.snapshot || {}).ok, fm = (c.data.meta.fetch || {}).ok;
+        LIVE.okN = sm != null ? sm : (fm || 0);
+        LIVE.totalN = Object.keys(c.data.items).length;
+      }
     }
   } catch (e) { /* 读不到就用内联快照 */ }
 }
@@ -151,8 +188,12 @@ function freshnessChips() {
   const warnH = (m.config.freshness || {}).warn_hours || 96;
   const errH = (m.config.freshness || {}).error_hours || 336;
   const chips = [];
+  chips.push(`<span class="f ${LIVE.error ? "stale" : "live"}"><i></i>实时自动拉取 · 每 ${liveEvery()} 秒</span>`);
+  if (LIVE.error) {
+    chips.push(`<span class="f stale"><i></i>拉取失败 · 显示 ${esc(LIVE.at || "内联")} 的数据</span>`);
+  }
   if (INLINE) {
-    chips.push(`<span class="f"><i></i>本地单文件 · ${LIVE.at ? "已联网更新" : "数据已内联"}</span>`);
+    chips.push(`<span class="f"><i></i>本地单文件 · ${LIVE.at ? "已拉取" : "数据已内联"}</span>`);
   }
   if (m.status !== "ok") {
     const n = ((m.fetch || {}).staleCodes || []).length + ((m.fetch || {}).failed || []).length;
@@ -215,69 +256,171 @@ function renderStatus() {
   const m = DATA.meta, f = (m.config || {}).freshness || {};
   const warn = f.warn_hours || 96, err = f.error_hours || 336;
   const h = ageHours((m.bars || {}).weeklyLast);
-  let level = "ok", main = "数据可用";
-  if (m.status !== "ok") { level = "err"; main = "部分标的取数失败 · 已标红"; }
-  else if (h != null && h > err) { level = "err"; main = `行情已超过 ${err} 小时未更新`; }
-  else if (h != null && h > warn) { level = "warn"; main = `行情已超过 ${warn} 小时未更新`; }
+  let level = "ok";
+  if (h != null && h > warn) level = "warn";
+  if ((h != null && h > err) || m.status !== "ok" || LIVE.error) level = "err";
 
-  let mode;
-  if (LIVE.updating) {
-    mode = `正在取最新行情 ${LIVE.progress.done}/${LIVE.progress.total}`;
-  } else if (LIVE.at) {
-    mode = `联网已更新 ${String(LIVE.at).slice(11, 16)} · 浏览器重算`;
-  } else if (LIVE.error) {
-    mode = "联网更新失败 · 用内联快照";
-  } else if (INLINE) {
-    mode = "本地快照 · 不联网";
-  } else {
-    mode = "静态快照 · 无盘中刷新";
-  }
+  const every = liveEvery();
+  const src = LIVE.source || (INLINE ? "内联快照" : "静态快照");
   const btn = window.WB_LIVE
-    ? `<button class="livebtn" id="liveBtn" ${LIVE.updating ? "disabled" : ""}>${LIVE.updating ? "更新中" : "更新"}</button>`
+    ? `<button class="livebtn" id="liveBtn" ${LIVE.updating ? "disabled" : ""}>${LIVE.updating ? "拉取中" : "立即拉取"}</button>`
     : "";
-  el.className = "statusline " + level + (LIVE.error ? " err" : "");
-  el.innerHTML = `<span class="dot"></span>
-    <b>${esc(mode)}${level === "ok" ? "" : " · " + esc(main)}</b>
-    <span class="rt">${esc(String(m.generated_at || "").slice(5, 16).replace("T", " "))} · ${agoText(m.generated_at)}</span>${btn}`;
+  let line2;
+  if (LIVE.updating) {
+    line2 = `正在拉取${LIVE.kind || "行情"} ${LIVE.progress.done}/${LIVE.progress.total} · 失败 ${LIVE.progress.fail} 只`;
+  } else if (LIVE.error) {
+    line2 = `拉取失败：${LIVE.error} · ${LIVE.at
+      ? `保留 ${LIVE.at} 的上一份（${src}）`
+      : `还没有成功过，显示${INLINE ? "内联快照" : "服务器快照"}`} · 数据未改`;
+  } else if (LIVE.at) {
+    line2 = `最近一次 ${LIVE.at}（${src}）· 成功 ${LIVE.okN}/${LIVE.totalN} 只${LIVE.durMs ? ` · 用时 ${(LIVE.durMs / 1000).toFixed(1)}s` : ""}`;
+  } else {
+    line2 = `尚未拉取 · 显示 ${src} · 每 ${every} 秒自动拉取`;
+  }
+  if (m.status !== "ok" && !LIVE.updating) {
+    const n = ((m.fetch || {}).staleCodes || []).length;
+    if (n) line2 += ` · 另有 ${n} 只沿用缓存`;
+  }
+  el.className = "statusline " + level;
+  el.innerHTML = `
+    <div class="sl1"><span class="dot"></span>
+      <b>实时自动拉取 · 每 ${every} 秒（${phaseText()}）</b>
+      <span class="rt" id="liveNext">—</span>
+      ${btn}</div>
+    <div class="sl2"><span>${esc(line2)}</span></div>`;
+  updateCountdown();
 }
 
-async function refreshLive() {
-  if (!window.WB_LIVE || LIVE.updating) return;
+let LIVE_TIMER = null;
+function updateCountdown() {
+  const el = document.getElementById("liveNext");
+  if (!el) return;
+  if (LIVE.updating) {
+    el.textContent = `拉取中 ${LIVE.progress.done}/${LIVE.progress.total}`;
+    return;
+  }
+  if (!LIVE.nextMs) {
+    el.textContent = navigator.onLine === false ? "离线 · 等联网" : "已暂停";
+    return;
+  }
+  const left = Math.max(0, Math.round((LIVE.nextMs - Date.now()) / 1000));
+  el.textContent = `下次 ${bjHMS(LIVE.nextMs)} · ${left} 秒后`;
+}
+function scheduleLive(delay) {
+  clearTimeout(LIVE_TIMER);
+  const ms = delay == null ? liveEvery() * 1000 : delay;
+  LIVE.phaseUsed = marketPhase();
+  LIVE.nextMs = Date.now() + ms;
+  LIVE_TIMER = setTimeout(liveTick, ms);
+  updateCountdown();
+}
+/* 交易时段切换（如 09:15 开盘、15:10 收盘）时立刻改用新的频率，不等旧周期走完 */
+function maybeReschedule() {
+  if (LIVE.updating) return;
+  const ph = marketPhase();
+  if (ph === LIVE.phaseUsed) return;
+  LIVE.phaseUsed = ph;
+  const left = LIVE.nextMs ? LIVE.nextMs - Date.now() : 0;
+  if (!LIVE.nextMs || left > liveEvery() * 1000) { scheduleLive(); return; }
+  renderStatus();
+}
+async function liveTick() {
+  if (!DATA || !window.WB_LIVE) return;
+  if (document.hidden) { LIVE.nextMs = 0; renderStatus(); return; }
+  await pullLive();
+  scheduleLive();
+}
+/* 只重画跟行情有关的块：台账表单不重建，输入不丢 */
+function renderLiveParts() {
+  freshnessChips(); renderStatus(); modeBar(); headerMeta(); renderPicker();
+  if (state.tab === "today") renderToday();
+  if (state.tab === "list") { renderFilters(); renderList(); }
+}
+
+/* 拉一次：需要日线就走全量，否则只拉快照把最新价并进最后一根周线。
+ * 失败不动 DATA，只在状态条标红并写明仍在显示哪一份。 */
+async function pullLive() {
+  if (!window.WB_LIVE || LIVE.updating || !DATA) return;
   if (navigator.onLine === false) {
-    LIVE.error = "浏览器报告离线";
+    LIVE.error = "浏览器报告离线（navigator.onLine=false）";
+    LIVE.nextMs = 0;
+    freshnessChips();
     renderStatus();
     return;
   }
   LIVE.updating = true;
   LIVE.error = "";
+  LIVE.kind = "";
   LIVE.progress = { done: 0, total: DATA.order.length, fail: 0 };
   renderStatus();
-  // 让出主线程，先把“更新中”画出来
-  await new Promise(r => setTimeout(r, 30));
+  await new Promise(r => setTimeout(r, 20));      // 先把“拉取中”画出来
+  const t0 = performance.now();
+  const need = LIVE.forceFull ? "上次快照失败" : window.WB_LIVE.needFull(120 * 60000);
+  const prog = (d, t, f) => { LIVE.progress = { done: d, total: t, fail: f }; renderStatus(); };
   try {
-    const nd = await window.WB_LIVE.refresh(DATA, {
-      onProgress: (d, t, f) => {
-        LIVE.progress = { done: d, total: t, fail: f };
-        renderStatus();
-      },
-    });
-    if (!nd || !nd.meta || (nd.meta.fetch.ok || 0) < 5) throw new Error("可用数据太少");
+    let nd, kind;
+    if (need) {
+      LIVE.kind = "日线（周/月线）";
+      nd = await window.WB_LIVE.refresh(DATA, { onProgress: prog });
+      kind = "kline";
+    } else {
+      LIVE.kind = "快照";
+      nd = await window.WB_LIVE.refreshSnapshot(DATA, { onProgress: prog });
+      kind = "snapshot";
+    }
+    if (!nd || !nd.meta || !nd.items) throw new Error("返回数据不完整");
+    if (kind === "kline" && (nd.meta.fetch.ok || 0) < 5)
+      throw new Error("可用标的只有 " + (nd.meta.fetch.ok || 0) + " 只");
     const keep = state.code;
     DATA = nd;
-    LIVE.at = nd.meta.generated_at;
-    LIVE.updating = false;
-    try {
-      localStorage.setItem(LIVE_KEY, JSON.stringify({ ts: Date.now(), data: nd }));
-      localStorage.setItem("workbench.live.ts", String(Date.now()));
-    } catch (e) { /* 存不下不影响本次使用 */ }
+    LIVE.kind = kind;
+    LIVE.source = kind === "snapshot" ? (nd.meta.snapshotSource || "腾讯快照") : "腾讯日线";
+    LIVE.at = bjHMS();
+    LIVE.atMs = Date.now();
+    LIVE.okN = kind === "snapshot"
+      ? ((nd.meta.snapshot || {}).ok || 0) : (nd.meta.fetch.ok || 0);
+    LIVE.totalN = DATA.order.length;
+    LIVE.durMs = performance.now() - t0;
+    LIVE.fails = 0;
+    LIVE.forceFull = false;
     if (!DATA.items[keep]) state.code = defaultCode();
-    render();
+    LIVE.updating = false;
+    if (kind === "kline") {
+      try {
+        localStorage.setItem(LIVE_KEY, JSON.stringify({ ts: Date.now(), data: nd }));
+        localStorage.setItem("workbench.live.ts", String(Date.now()));
+      } catch (e) { /* 存不下不影响本次使用 */ }
+      render();
+    } else {
+      renderLiveParts();                          // 快照轮不写 localStorage：60 秒一次太大
+    }
   } catch (e) {
     LIVE.updating = false;
     LIVE.error = (e && e.message) || "网络不可用";
+    LIVE.fails++;
+    if (LIVE.fails >= 2) LIVE.forceFull = true;   // 快照连续失败就退回日线全量
+    freshnessChips();
     renderStatus();
   }
 }
+
+/* 打开页面立即拉一次，之后按盘中的 60 秒 / 收盘后的 300 秒自动拉 */
+function startLive() {
+  if (!window.WB_LIVE) return;
+  if (new URLSearchParams(location.search).get("live") === "0") return;
+  scheduleLive(150);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      clearTimeout(LIVE_TIMER);
+      LIVE.nextMs = 0;
+      renderStatus();
+    } else if (!LIVE.updating) {
+      scheduleLive(200);
+    }
+  });
+  setInterval(() => { maybeReschedule(); updateCountdown(); }, 1000);
+}
+
 
 /* ---------- 标的切换 ---------- */
 function renderPicker() {
@@ -353,6 +496,9 @@ function renderToday() {
       ${it.structure ? `<br>结构 · 主图${esc(plainWord(it.structure.word))} · 滞后 ${it.structure.lagWeeks} 周 · 不进执行清单` : ""}
       <br>数据 · 行情 ${String((DATA.meta.bars || {}).weeklyLast || "").slice(5, 16).replace("T", " ")}
       （${agoText((DATA.meta.bars || {}).weeklyLast)}）· 周线确认 ${esc((DATA.meta.bars || {}).weeklyConfirmed || "—")}
+      ${it.live ? `<br>快照价 <b>${num(it.live.price, 3)}</b> · ${esc(String(it.live.date || "").slice(5))} ${esc(it.live.clock || "")}
+        ${esc(it.live.source)}${it.live.changePct == null ? "" : ` · ${it.live.changePct > 0 ? "+" : ""}${num(it.live.changePct, 2)}%`}
+        （只并入最后一根周线，不改历史）` : ""}
       ${it.dataStale ? ' · <span class="gk">本只沿用缓存</span>' : ""}
     </div>
   </div>
@@ -401,6 +547,7 @@ function renderToday() {
   ${lanes(it)}
   ${marketCard()}
   ${freshDetails(it)}
+  ${apiCard()}
   ${sitesCard()}`;
 
   drawChart();
@@ -609,6 +756,33 @@ function marketCard() {
   </div>`;
 }
 
+/* 实时数据接口：地址、是否浏览器直连、实测 ACAO 头都写清楚 */
+let CORS_RESULT = "";
+const CORS_DEFAULT = "实测时间 2026-12-18 09:01（北京时间）：腾讯两条响应带 " +
+  "access-control-allow-origin: *，可直连；新浪没有该头，浏览器直连会被拦，" +
+  "只在腾讯失败时尝试，失败会如实标红、不假装成功。";
+function apiCard() {
+  const src = LIVE.source || (INLINE ? "内联快照" : "静态快照");
+  const last = LIVE.at ? `${LIVE.at}（${src}）` : "尚未拉取";
+  return `<div class="sec">
+    <div class="sec-h"><h2>实时数据接口</h2><span>浏览器直连，无中间服务器</span></div>
+    <div class="api">
+      <p class="api-n" style="margin:0 0 6px">打开页面立即拉一次，之后每 ${liveEvery()} 秒自动拉取（${phaseText()}）。
+        最近一次 ${esc(last)}。下面地址都是浏览器直接 fetch，不经过任何中转服务器。</p>
+      ${LIVE_API.map(([k, u, note, acao, ok]) => `<div class="api-row">
+        <div class="api-k"><span>${esc(k)}</span>
+          <em class="${ok ? "api-ok" : "api-no"}">${ok ? "可跨域直连" : "浏览器会被拦"}</em></div>
+        <a class="api-u" href="${u}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>
+        <div class="api-n">实测响应头 <code>${esc(acao)}</code> · ${esc(note)}</div>
+      </div>`).join("")}
+      <div class="api-row">
+        <button class="btn ghost" id="corsBtn">复测直连（真实发一次请求）</button>
+        <div class="api-n" id="corsOut">${esc(CORS_RESULT || CORS_DEFAULT)}</div>
+      </div>
+    </div>
+  </div>`;
+}
+
 function sitesCard() {
   const sites = [
     ["总台 · 仓位/温度", "https://niuxiong123.github.io/-2026/", "首页与风险阶段"],
@@ -622,7 +796,8 @@ function sitesCard() {
       ${sites.map(([t, u, d]) => `<a class="site" href="${u}" target="_blank" rel="noopener">
         <b>${esc(t)}</b><span>${esc(d)}</span></a>`).join("")}
     </div>
-    <p class="mkt-note">入口只是链接，本文件自身不发起任何网络请求；断网时这些入口打不开，本页照常可读。</p>
+    <p class="mkt-note">入口只是链接，点击才联网；本页自身的网络请求只发往上面三个行情接口，
+      断网时入口打不开，行情数据仍保留上一份并标红。</p>
   </div>`;
 }
 
@@ -640,6 +815,10 @@ function freshDetails(it) {
       ${rows.map(([k, v, a]) => `<div class="frow"><i class="${ageHours(v) > (m.config.freshness.warn_hours || 96) ? "w" : ""}"></i>
         <b>${k}</b><span>${esc(String(v || "—").replace("T", " ").slice(0, 16))}</span><u>${a}</u></div>`).join("")}
       <div class="frow"><i></i><b>数据源</b><span>${esc(m.sourceLabel)} · ${esc(m.source)}</span><u>周线/月线</u></div>
+      <div class="frow"><i class="${LIVE.error ? "r" : ""}"></i><b>实时拉取</b>
+        <span>${LIVE.at ? `最近 ${esc(LIVE.at)} 成功 · ${esc(LIVE.source || "—")} · ${LIVE.okN}/${LIVE.totalN} 只` : "尚未拉取"}
+          ${LIVE.error ? `；上次失败：${esc(LIVE.error)}` : ""}</span>
+        <u>每 ${liveEvery()} 秒</u></div>
       <div class="frow"><i></i><b>标的池</b><span>${esc(String(m.universe.path).split("/").pop())} · ${m.universe.count} 只</span><u>配置</u></div>
       <div class="frow"><i class="${it.dataStale ? "r" : ""}"></i><b>取数</b>
         <span>成功 ${m.fetch.ok} 只${it.dataStale ? "；本只沿用缓存" : ""}</span>
@@ -650,7 +829,9 @@ function freshDetails(it) {
         <u>${it.sample.short ? "仅供参照" : "充足"}</u></div>` : ""}
       <p class="foot-note" style="margin:8px 0 0">
         周线出买卖点、信号 4 根内有效；月线 MA12 向下时周线买点降为观察；
-        主图 XMA 有未来函数，用 causal 版且只做结构。页面不声明“实时”。<br>
+        主图 XMA 有未来函数，用 causal 版且只做结构。<br>
+        实时自动拉取只把最新价并进最后一根周线再重算：收盘确认口径、盘中未收盘黄标、月线闸门、
+        清单排序、台账都不变；最后一根未收盘时信号仍按“未确认”处理。<br>
         新鲜度阈值（与代码同源）：行情/信号 &gt;${m.config.freshness.warn_hours} 小时黄、&gt;${m.config.freshness.error_hours} 小时红；
         参考数据 &gt;${m.config.freshness.ref_warn_days} 天黄、&gt;${m.config.freshness.ref_error_days} 天红。
       </p>
@@ -699,6 +880,29 @@ function bindTodayEvents() {
     if (!g) return;
     showMark(+g.dataset.i, g.dataset.side);
   };
+  const cors = $("#corsBtn");
+  if (cors) cors.onclick = probeCors;
+}
+
+async function probeCors() {
+  const out = $("#corsOut");
+  CORS_RESULT = "复测中：正在真实请求三个接口…";
+  if (out) out.textContent = CORS_RESULT;
+  const rows = [];
+  for (const [k, u] of LIVE_API) {
+    let msg, ok = false;
+    try {
+      const res = await fetch(u, { cache: "no-store" });
+      ok = res.ok;
+      msg = "HTTP " + res.status;
+    } catch (e) {
+      msg = (e && e.message) || "请求被拦";
+    }
+    rows.push(`${k}：${ok ? "可直连（" + msg + "）" : "失败（" + msg + "，跨域或网络）"}`);
+  }
+  CORS_RESULT = `${bjHMS()} 实测 · ${rows.join("；")}`;
+  const now = $("#corsOut");
+  if (now) now.textContent = CORS_RESULT;
 }
 
 /* ---------- 画图 ---------- */
@@ -979,12 +1183,14 @@ function renderList() {
     <div class="lh-row"><b>月线</b>↑ 放行买点 · ↓ 否决买点 · → 走平不否决（阈值 ±${eps}%）。
       月线只做方向闸门，不出买卖点。</div>
   </div>`;
-  const feedT = String((LIVE.at || (DATA.meta.bars || {}).weeklyLast || "")).slice(11, 16);
+  const feedT = LIVE.at
+    ? String(LIVE.at).slice(0, 5)
+    : String((DATA.meta.bars || {}).weeklyLast || "").slice(11, 16);
   const hol = isHoliday();
   const feed = `<div class="lfeed${hol ? "" : isIntra() ? " intra" : ""}">
     <b>${hol ? "休市口径" : isIntra() ? "盘中口径" : "收盘口径"}</b>
     <span>取自 ${esc(feedT || "—")}${hol ? " · 上一交易日收盘" : isIntra() ? " · 本周 K 线未收盘" : " · 周线已确认"}</span>
-    <button class="lrbtn" id="lrefresh">${LIVE.updating ? "更新中" : "刷新"}</button>
+    <button class="lrbtn" id="lrefresh">${LIVE.updating ? "拉取中" : "刷新"}</button>
   </div>`;
   $("#listWrap").innerHTML = sorts + feed + viewLine + hint + (rows.length ? rows.map(it => {
     const ok = it.status === "ok";
@@ -1403,13 +1609,7 @@ function setTab(tab) {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   if (DATA) {
     headerMeta();
-    if (tab === "list") {
-      renderFilters(); renderList();
-      if (isIntra() && !LIVE.updating && window.WB_LIVE) {
-        const age = Date.now() - (parseTime(LIVE.at) || 0);
-        if (!LIVE.at || age > 10 * 60000) setTimeout(refreshLive, 200);
-      }
-    }
+    if (tab === "list") { renderFilters(); renderList(); }
     if (tab === "records") renderRecords();
   }
   history.replaceState(null, "", tab === "today" ? "#today" : "#" + tab);
@@ -1464,7 +1664,7 @@ function bind() {
       renderList();
       return;
     }
-    if (e.target.closest("#lrefresh")) { refreshLive(); return; }
+    if (e.target.closest("#lrefresh")) { pullLive(); return; }
     const b = e.target.closest(".lrow");
     if (!b) return;
     state.code = b.dataset.code;
@@ -1474,7 +1674,7 @@ function bind() {
   });
   bindRecords();
   $("#statusline").addEventListener("click", e => {
-    if (e.target.closest("#liveBtn")) { e.preventDefault(); refreshLive(); }
+    if (e.target.closest("#liveBtn")) { e.preventDefault(); pullLive(); }
   });
   let rt = null;
   window.addEventListener("resize", () => {
@@ -1485,11 +1685,15 @@ function bind() {
     }, 120);
   });
   window.addEventListener("offline", () => {
-    if (!INLINE && DATA) { OFFLINE = true; render(); }
+    LIVE.error = "浏览器报告离线（navigator.onLine=false）";
+    LIVE.nextMs = 0;
+    if (!INLINE && DATA) { OFFLINE = true; }
+    renderStatus();
   });
   window.addEventListener("online", () => {
-    if (!INLINE) { loadData().then(render); return; }
-    refreshLive();
+    LIVE.error = "";
+    if (!INLINE) { loadData().then(() => { render(); scheduleLive(200); }); return; }
+    scheduleLive(200);
   });
   setInterval(() => { if (DATA) { freshnessChips(); renderStatus(); headerMeta(); } }, 60000);
 }
@@ -1505,22 +1709,12 @@ function applyHash() {
   if (q.get("tf") === "M") state.tf = "M";
 }
 
-function maybeAutoRefresh() {
-  if (!window.WB_LIVE || navigator.onLine === false) return;
-  if (new URLSearchParams(location.search).get("live") === "0") return;
-  let last = 0;
-  try { last = +(localStorage.getItem("workbench.live.ts") || 0); } catch (e) { last = 0; }
-  const liveFresh = LIVE.at && (Date.now() - (parseTime(LIVE.at) || 0) < 30 * 60000);
-  if (liveFresh || Date.now() - last < 30 * 60000) return;
-  setTimeout(() => { refreshLive(); }, 1200);
-}
-
 async function boot() {
   bind();
   await loadData();
   applyHash();
   render();
-  maybeAutoRefresh();
+  startLive();
   if (!INLINE && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }

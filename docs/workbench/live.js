@@ -1,9 +1,18 @@
 /* 浏览器内实时取数 + 重算（与 scripts/engine.py 同公式）
- * 只在联网且用户确认时运行；失败一律回退内联/缓存快照，不伪造“已更新”。
+ * 两条路：
+ *   1) 日线全量：腾讯 ifzq 周线/月线 → 复刻公式重算（打开页面、每 30 分钟、跨周时走这条）
+ *   2) 实时快照：腾讯 qt.gtimg.cn 一次拿全部标的的最新价 → 只把最新价并进最后一根周线再重算
+ * 失败一律保留上一份数据，由页面标红说明；不伪造“已更新”。
  */
 (function () {
   const API = "https://web.ifzq.gtimg.cn/appstock/app/newfqkline/get";
+  const SNAP_API = "https://qt.gtimg.cn/q=";
+  const SINA_HQ = "https://hq.sinajs.cn/list=";
   const W_COUNT = 400, M_COUNT = 300;
+
+  /* 最近一次全量日线取到的原始 K 线：快照只在此基础上改最后一根，不重算历史 */
+  const BARS = {};
+  let FULL_AT = 0;
 
   const isNum = v => typeof v === "number" && isFinite(v);
   const nan = n => new Array(n).fill(NaN);
@@ -131,6 +140,14 @@
   function bjToday() { return bjNowIso().slice(0, 10); }
   function bjClock() { return bjNowIso().slice(11, 16); }
   function barTime(d) { return d + "T15:00:00+08:00"; }
+
+  /* 交易时段（北京时间，只做拉取频率判断，不参与信号口径） */
+  function isOpenNow() {
+    const t = new Date(bjNowIso());
+    const dow = t.getUTCDay(), mins = t.getUTCHours() * 60 + t.getUTCMinutes();
+    if (dow === 0 || dow === 6) return false;
+    return (mins >= 555 && mins < 695) || (mins >= 775 && mins < 910);
+  }
 
   function isPartialLast(dates, tf) {
     if (!dates.length) return true;
@@ -597,6 +614,176 @@
     return null;
   }
 
+  /* ---------------- 实时快照（腾讯 qt.gtimg.cn，失败退新浪 hq） ---------------- */
+  function decodeText(buf) {
+    try { return new TextDecoder("gbk").decode(buf); }
+    catch (e) { return new TextDecoder("utf-8").decode(buf); }   // 数字字段是 ASCII，解不出中文也不影响
+  }
+  function parseSnapTencent(text) {
+    const out = {};
+    const re = /v_([a-z]{2}\d{6})="([^"]*)"/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const f = m[2].split("~");
+      if (f.length < 35) continue;
+      const price = +f[3];
+      if (!isFinite(price) || price <= 0) continue;
+      const t = String(f[30] || "");
+      out[m[1].slice(2)] = {
+        price, prevClose: +f[4], open: +f[5], high: +f[33], low: +f[34],
+        changePct: +f[32], rawTime: t,
+        date: t.length >= 8 ? t.slice(0, 4) + "-" + t.slice(4, 6) + "-" + t.slice(6, 8) : "",
+        clock: t.length >= 14 ? t.slice(8, 10) + ":" + t.slice(10, 12) + ":" + t.slice(12, 14) : "",
+      };
+    }
+    return out;
+  }
+  function parseSnapSina(text) {
+    const out = {};
+    const re = /hq_str_([a-z]{2}\d{6})="([^"]*)"/g;
+    let m;
+    while ((m = re.exec(text))) {
+      const f = m[2].split(",");
+      if (f.length < 32) continue;
+      const price = +f[3];
+      if (!isFinite(price) || price <= 0) continue;
+      out[m[1].slice(2)] = {
+        price, prevClose: +f[2], open: +f[1], high: +f[4], low: +f[5],
+        changePct: +f[2] ? (price / +f[2] - 1) * 100 : null,
+        date: String(f[30] || ""), clock: String(f[31] || ""),
+      };
+    }
+    return out;
+  }
+  async function getBuf(url, ms) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms || 12000);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      return await res.arrayBuffer();
+    } finally { clearTimeout(timer); }
+  }
+  async function snapTencent(codes) {
+    const syms = codes.map(c => prefixOf(c) + c);
+    const buf = await getBuf(SNAP_API + syms.join(",") + "&_=" + Date.now());
+    const map = parseSnapTencent(decodeText(buf));
+    if (!Object.keys(map).length) throw new Error("快照为空");
+    return map;
+  }
+  async function snapSina(codes) {
+    const syms = codes.map(c => prefixOf(c) + c);
+    const buf = await getBuf(SINA_HQ + syms.join(","));
+    const map = parseSnapSina(decodeText(buf));
+    if (!Object.keys(map).length) throw new Error("返回为空或被跨域拦截");
+    return map;
+  }
+
+  /* 只把最新价并进“本周”那根周线：收盘价换成快照价，最高/最低取并集。
+   * 返回 false 表示这根本周 K 线还没取到（例如周一开盘前），交给全量日线处理。 */
+  function mergePrice(rows, s) {
+    const n = rows.length;
+    if (!n) return "没有周线";
+    const last = rows[n - 1];
+    if (!s || !isNum(s.price) || s.price <= 0) return "快照价无效";
+    if (weekStart(last[0]) !== weekStart(bjToday())) return "周线还没到本周";
+    if (s.date && s.date < last[0]) return "快照日期早于最后一根";
+    const r = last.slice();
+    r[2] = s.price;
+    if (isNum(s.high) && s.high > 0) r[3] = Math.max(r[3], s.high);
+    if (isNum(s.low) && s.low > 0) r[4] = Math.min(r[4], s.low);
+    rows[n - 1] = r;
+    return "";
+  }
+
+  function needFull(maxAgeMs) {
+    if (!Object.keys(BARS).length) return "还没取到周线/月线";
+    if (Date.now() - FULL_AT > (maxAgeMs || 30 * 60000)) return "日线超过 " + Math.round((maxAgeMs || 30 * 60000) / 60000) + " 分钟";
+    const c0 = Object.keys(BARS)[0];
+    const w = (BARS[c0] || {}).w || [];
+    if (w.length && weekStart(w[w.length - 1][0]) !== weekStart(bjToday()) && isOpenNow()
+        && Date.now() - FULL_AT > 120000)
+      return "本周 K 线还没取到";
+    return "";
+  }
+
+  /* 快照轮：只改最后一根 + 用同一套 analyze 重算，结论/清单/闸门口径与全量完全一致 */
+  async function refreshSnapshot(base, opts) {
+    opts = opts || {};
+    const cfg = base.meta.config;
+    const codes = opts.codes || base.order.slice();
+    const nowIso = bjNowIso();
+    let snap, source;
+    const errs = [];
+    try {
+      snap = await snapTencent(codes);
+      source = "腾讯快照";
+    } catch (e) {
+      errs.push("腾讯快照失败（" + (e.message || e) + "）");
+      try {
+        snap = await snapSina(codes);
+        source = "新浪备用";
+      } catch (e2) {
+        errs.push("新浪备用失败（" + (e2.message || e2) + "）");
+        throw new Error(errs.join("；"));
+      }
+    }
+    const items = {}, failed = [], skipped = [];
+    let done = 0;
+    for (let i = 0; i < codes.length; i++) {
+      const code = codes[i];
+      const old = base.items[code] || {};
+      const bars = BARS[code];
+      const s = snap[code];
+      let keepNote = "";
+      if (!bars) keepNote = "本轮没有日线底稿";
+      else if (!s) keepNote = "快照没有这只";
+      else keepNote = mergePrice(bars.w, s);
+      let item = null;
+      if (!keepNote) {
+        try {
+          item = analyze(code, old.name || code, bars.w, bars.m, cfg, nowIso).item;
+          item.live = { price: s.price, at: nowIso, clock: s.clock || bjNowIso().slice(11, 19),
+            source, changePct: isNum(s.changePct) ? s.changePct : null,
+            date: s.date || bjToday() };
+        } catch (e) { item = null; keepNote = "重算失败"; }
+      }
+      if (item) items[code] = item;
+      else {
+        items[code] = Object.assign({}, old, { liveStale: true,
+          fetchNote: keepNote + "，沿用上一份" });
+        if (keepNote === "快照没有这只" || keepNote === "重算失败") failed.push(code);
+        else skipped.push(code);
+      }
+      done++;
+      if (opts.onProgress && (done % 4 === 0 || done === codes.length))
+        opts.onProgress(done, codes.length, failed.length);
+      if (done % 6 === 0) await new Promise(r => setTimeout(r, 0));   // 让出主线程，别卡住滚动
+    }
+    const okN = codes.length - failed.length - skipped.length;
+    if (!okN) throw new Error(skipped.length
+      ? "本周 K 线还没生成，快照价暂未并入（等日线更新）"
+      : "本轮没有任何一只可用");
+    const partialBar = Object.keys(items).some(c => ((items[c].weekly || {}).partial));
+    const meta = Object.assign({}, base.meta, {
+      source: source === "新浪备用" ? "sina:hq@browser" : "tencent:qt@browser",
+      sourceLabel: source === "新浪备用"
+        ? "新浪 hq 快照 · 浏览器内重算"
+        : "腾讯实时快照 qt.gtimg.cn · 浏览器内重算",
+      snapshotAt: nowIso,
+      snapshotSource: source,
+      snapshot: { at: nowIso, source, ok: okN, failed, skipped },
+      mode: partialBar ? "intraday" : "close",
+      bars: Object.assign({}, base.meta.bars, { weeklyLast: nowIso }),
+    });
+    const order = Object.keys(items).sort((a, b) => {
+      const ka = rankKey(items[a]), kb = rankKey(items[b]);
+      for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] < kb[i] ? -1 : 1;
+      return 0;
+    });
+    return { meta, order, items };
+  }
+
   function rankKey(it) {
     if (it.status !== "ok") return [4, 0, 0, it.code];
     const order = { buy: 0, watch: 1, sell: 2, hold: 3 };
@@ -619,6 +806,7 @@
         const name = (base.items[code] || {}).name || code;
         const got = await fetchBoth(code);
         if (got) {
+          BARS[code] = { w: got.w, m: got.m, at: nowIso };
           try {
             results[code] = analyze(code, name, got.w, got.m, cfg, nowIso).item;
           } catch (e) { failed.push(code); }
@@ -630,6 +818,7 @@
     const workers = [];
     for (let i = 0; i < 5; i++) workers.push(worker());
     await Promise.all(workers);
+    if (Object.keys(BARS).length) FULL_AT = Date.now();
 
     const items = {};
     base.order.forEach(code => {
@@ -659,11 +848,13 @@
       }
     });
     const okCount = Object.keys(items).filter(c => !items[c].dataStale && items[c].status === "ok").length;
+    const anyPartial = Object.values(items).some(it => (it.weekly || {}).partial);
     const meta = Object.assign({}, base.meta, {
       generated_at: nowIso,
       source: "tencent:ifzq:qfq@browser",
       sourceLabel: "腾讯 ifzq 前复权 · 浏览器内重算",
       status: (failed.length || Object.values(items).some(i => i.dataStale)) ? "partial" : "ok",
+      mode: anyPartial ? "intraday" : "close",
       lastLiveAt: nowIso,
       bars: { weeklyLast, weeklyConfirmed: weeklyConf, monthlyConfirmed: monthlyConf },
       fetch: { ok: okCount, staleCodes: Object.keys(items).filter(c => items[c].dataStale),
@@ -672,5 +863,9 @@
     return { meta, order, items };
   }
 
-  window.WB_LIVE = { refresh, analyze, bjNowIso, bjClock };
+  window.WB_LIVE = {
+    refresh, refreshSnapshot, analyze, bjNowIso, bjClock, isOpenNow, needFull,
+    hasBars: () => Object.keys(BARS).length > 0,
+    barsAt: () => FULL_AT,
+  };
 })();

@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="沐霖投资工作台">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="description" content="沐霖投资工作台：周线买卖点、月线闸门、数据新鲜度，离线可读">
+<meta name="description" content="沐霖投资工作台：周线买卖点、月线闸门、实时自动拉取（盘中 60 秒）、离线可读">
 <title>沐霖投资工作台</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
@@ -34,6 +34,8 @@
   <div class="picker" id="picker"></div>
   <div class="wrap" id="todayWrap"></div>
   <p class="foot-note">
+    <b>实时自动拉取</b>：打开页面立即拉一次，之后盘中每 60 秒、收盘后每 300 秒自动拉取；
+    浏览器直连腾讯行情接口（无中间服务器），失败保留上一份并标红，不写“已连接”。
     周线出买卖点（清单里的「周线 买入/卖出」），月线只做方向闸门（「月线 ↑/↓/→」），主图只做结构（滞后 9/15 周）。
     上市不足 60 根的标的照常算、照常出信号，只在行内标「样本不足 N 根 · 仅供参照」：
     POS250 改用上市以来分位，月线不足时缩短均线与斜率窗口。原始指标名（定买、买2、定卖、卖2、买、卖）只在括号或展开里出现。
