@@ -1,18 +1,9 @@
 /* 浏览器内实时取数 + 重算（与 scripts/engine.py 同公式）
- * 两条路：
- *   1) 日线全量：腾讯 ifzq 周线/月线 → 复刻公式重算（打开页面、每 30 分钟、跨周时走这条）
- *   2) 实时快照：腾讯 qt.gtimg.cn 一次拿全部标的的最新价 → 只把最新价并进最后一根周线再重算
- * 失败一律保留上一份数据，由页面标红说明；不伪造“已更新”。
+ * 只在联网且用户确认时运行；失败一律回退内联/缓存快照，不伪造“已更新”。
  */
 (function () {
   const API = "https://web.ifzq.gtimg.cn/appstock/app/newfqkline/get";
-  const SNAP_API = "https://qt.gtimg.cn/q=";
-  const SINA_HQ = "https://hq.sinajs.cn/list=";
   const W_COUNT = 400, M_COUNT = 300;
-
-  /* 最近一次全量日线取到的原始 K 线：快照只在此基础上改最后一根，不重算历史 */
-  const BARS = {};
-  let FULL_AT = 0;
 
   const isNum = v => typeof v === "number" && isFinite(v);
   const nan = n => new Array(n).fill(NaN);
@@ -141,28 +132,37 @@
   function bjClock() { return bjNowIso().slice(11, 16); }
   function barTime(d) { return d + "T15:00:00+08:00"; }
 
-  /* 交易时段（北京时间，只做拉取频率判断，不参与信号口径） */
-  function isOpenNow() {
-    const t = new Date(bjNowIso());
-    const dow = t.getUTCDay(), mins = t.getUTCHours() * 60 + t.getUTCMinutes();
-    if (dow === 0 || dow === 6) return false;
-    return (mins >= 555 && mins < 695) || (mins >= 775 && mins < 910);
+  /* A1 修复：bjNowIso() 的字符串分量本身就是北京时间（格式由我们自己生成，恒为
+     "YYYY-MM-DDTHH:MM:SS+08:00"）。旧写法 new Date(bjNowIso()) 后读 getUTCHours()/
+     getUTCDay() 会把北京时间当成 UTC 再减 8 小时 → 周五 15:00~23:59 误判 partial=true
+     （整页退到上一周）、周四 23:30 反判 partial=false。这里直接拆字符串分量，不再用 UTC getter。
+     nowIso 可注入（仅供自检/测试用；默认取当前北京时间）。 */
+  function bjNowParts(nowIso) {
+    const iso = nowIso || bjNowIso();
+    const y = +iso.slice(0, 4), mo = +iso.slice(5, 7), d = +iso.slice(8, 10);
+    const hh = +iso.slice(11, 13), mi = +iso.slice(14, 16);
+    const dow = new Date(Date.UTC(y, mo - 1, d)).getUTCDay();   // 0=周日；纯日历运算，无时区偏移
+    return { dow: dow, mins: hh * 60 + mi, iso: iso, date: iso.slice(0, 10) };
   }
 
-  function isPartialLast(dates, tf) {
+  /* 周线「未收盘」判定口径（写死便于核对）：
+       最后一根属于上一周（weekStart 不同）→ 已确认 → false
+       最后一根属于本周：周一~周四 → 本周 bar 未完成 → true
+                         周五 15:00 前 → 未收盘 → true
+                         周五 15:00 及之后 / 周六 / 周日 → 本周已收盘 → false */
+  function isPartialLast(dates, tf, nowIso) {
     if (!dates.length) return true;
-    const last = dates[dates.length - 1], today = bjToday();
+    const last = dates[dates.length - 1], today = (nowIso || bjNowIso()).slice(0, 10);
     if (tf === "W") {
+      const now = bjNowParts(nowIso);
+      const closed = now.dow === 6 || now.dow === 0 || (now.dow === 5 && now.mins >= 900);
       if (last < today) {
-        if (weekStart(last) !== weekStart(today)) return false;
-        const now = new Date(bjNowIso());
-        const dow = now.getUTCDay();               // 0=周日
-        const mins = now.getUTCHours() * 60 + now.getUTCMinutes();
-        const closed = dow === 0 || dow === 6 || (dow === 5 && mins >= 900);
-        return !closed;
+        if (weekStart(last) !== weekStart(today)) return false;   // 上一周的 bar，已确认
+        return !closed;                                            // 本周内：周五 15:00 前都算未完成
       }
-      return (new Date(bjNowIso()).getUTCHours() * 60 +
-        new Date(bjNowIso()).getUTCMinutes()) < 900;
+      if (now.dow === 6 || now.dow === 0) return false;           // 周末：本周已收盘
+      if (now.dow === 5) return now.mins < 900;                   // 周五：15:00 前未收盘
+      return true;                                                // 周一~周四：本周 bar 未完成
     }
     return last.slice(0, 7) === today.slice(0, 7);
   }
@@ -182,9 +182,13 @@
     const mtm = c.map((v, i) => v - (c[i - 2] !== undefined ? c[i - 2] : NaN));
     const absMtm = abs(mtm);
     const e1 = ema(ema(mtm, 9), 9);
+    /* D1（纯呈现层，不改任何数值）：主图结构标记用 zlMain（含 0.15×e34 波动项），
+       信号判定用 zlSub1（不含 e34）。两者数值本就不同（51/52 只 zlMain≠zlSub1），
+       这里只把口径写进命名与注释，避免后人再当成同一个指标。
+       全部买卖判定与历史回测（phase3 引擎）一律用 zlSub1 —— 见 sub2Series 调用处。 */
     const e34 = ema(absMtm, 34);
     const d1 = ema(ema(absMtm, 9), 9).map((v, i) => v + 0.15 * e34[i]);
-    const zl = div(e1, d1, 1e-9).map(v => v * 100);
+    const zlMain = div(e1, d1, 1e-9).map(v => v * 100);
     const ll21 = llv(l, 21), hh21 = hhv(h, 21);
     const ll55 = llv(l, 55), hh55 = hhv(h, 55);
     const v8 = div(c.map((v, i) => (v - ll21[i]) * 100), hh21.map((v, i) => v - ll21[i]), 1e-9);
@@ -192,10 +196,10 @@
     const fast = sma(v9, 13, 8).map(v => Math.ceil(v));
     const slow = ema(div(c.map((v, i) => (v - ll55[i]) * 100),
       hh55.map((v, i) => v - ll55[i]), 1e-9), 3);
-    const jbR = zl.map((v, i) => v <= -80 && c[i] < buy[i] * 0.97 && c[i] < o[i]);
-    const jbS = zl.map((v, i) => v >= 80 && c[i] > sell[i] * 1.03 && c[i] > o[i]);
-    const dt = zl.map((v, i) => v <= -70 && c[i] < buy[i] * 0.98 && c[i] < o[i]);
-    const jc = zl.map((v, i) => v >= 70 && c[i] > sell[i] * 1.02 && c[i] > o[i]);
+    const jbR = zlMain.map((v, i) => v <= -80 && c[i] < buy[i] * 0.97 && c[i] < o[i]);
+    const jbS = zlMain.map((v, i) => v >= 80 && c[i] > sell[i] * 1.03 && c[i] > o[i]);
+    const dt = zlMain.map((v, i) => v <= -70 && c[i] < buy[i] * 0.98 && c[i] < o[i]);
+    const jc = zlMain.map((v, i) => v >= 70 && c[i] > sell[i] * 1.02 && c[i] > o[i]);
     const crossBuy = cross(c, buy), crossSell = cross(c, sell);
     const buySig = c.map((v, i) => jbR[i] || dt[i] ||
       (crossBuy[i] && c[i] < o[i]) || (fast[i] <= 7 && slow[i] <= 3 && c[i] < o[i]));
@@ -206,7 +210,7 @@
     const normalSell = sellSig.map((v, i) => v && !jbS[i] && c[i] > o[i]);
     const nextKong = sellSig.map((v, i) => i > 0 &&
       (c[i - 1] > (c[i - 2] || NaN)) && c[i] < o[i] && crossSell[i - 1]);
-    return { zl, buy, sell, jbBuy, normalBuy, normalSell, nextKong, fast, slow };
+    return { zlMain, buy, sell, jbBuy, normalBuy, normalSell, nextKong, fast, slow };
   }
 
   /* ---------------- 副图二 ---------------- */
@@ -219,7 +223,11 @@
     const var1 = mean4(o, h, l, c);
     const buyRail = ma(var1, 34).map(v => v * (1 - 110 / 1000));
     const sellRail = ma(var1, 18).map(v => v * (1 + 89 / 1000));
-    const b1 = c.map((v, i) => v <= buyRail[i] * 1.02);
+    /* B-01（审计性验证 · 已实施，待裁决采纳）：买入触发改用周内最低价 ——
+       b1 = min(low, close) ≤ 买入轨×1.02；其余条件全不变。
+       与旧式（c ≤ 轨×1.02）的差异全部来自「当周收阴且周内更低」的情形；
+       bs 分布随之变化 → 差异归因为「B-01 口径变更」，不再引用「数据版本差」（L-20261217-13/07）。 */
+    const b1 = c.map((v, i) => Math.min(l[i], v) <= buyRail[i] * 1.02);
     const b2 = dt;
     const v1 = ref(var1, 1);
     const v2 = div(sma(abs(l.map((v, i) => v - v1[i])), 13, 1),
@@ -285,8 +293,11 @@
     const ss = c.map((v, i) => ((s1[i] ? 1 : 0) + (s2[i] ? 1 : 0) + (s3[i] ? 1 : 0) +
       (s4[i] ? 1 : 0) + (s5[i] ? 1 : 0)) * 20);
 
+    /* D11：pos_low 与 pos_deep 双条件 ≡ pos ≤ min(pos_low, pos_deep)（集合逐位相同），
+       改为单阈值以消除冗余维度；文案按 cfg 渲染（见 why 行）。 */
+    const effPos = Math.min(s2cfg.pos_low, s2cfg.pos_deep);
     const buySig = c.map((v, i) => bs[i] > s2cfg.strength_thr && dt[i] &&
-      rsi6[i] < s2cfg.rsi_lt && pos[i] <= s2cfg.pos_low && pos[i] <= s2cfg.pos_deep);
+      rsi6[i] < s2cfg.rsi_lt && pos[i] <= effPos);
     const sellSig = c.map((v, i) => ss[i] > s2cfg.strength_thr && jc[i]);
 
     const dist = barslast(buySig).map(v => Math.min(v, 500));
@@ -299,37 +310,48 @@
     const eBackup = edges(backup.map((x, j) => x && !buySig[j]));
     const eGrp2 = edges(grp2);
     const eBuy2 = grp2.map((v, i) => (eGrp2[i] || eBackup[i]) && !eBuy[i]);
+    /* A23：eBuy2 有两条触发路径 —— 走 buySig 的倍买（grp2）与 backup 旁路（eBackup）。
+       backup 旁路可以 bs=0（未满足六维强度），证据行必须按路径区分，不能统一写「六维买强度 0.0」。 */
+    const eBuy2Src = c.map((v, i) => !eBuy2[i] ? null : (eGrp2[i] ? "grp2" : "backup"));
     const sell2 = sellSig.map((v, i) => v && jbOut[i]);
     const sell1 = sellSig.map((v, i) => v && !sell2[i]);
     return {
-      bs, ss, rsi6, pos, buyRail, sellRail, dt, jbIn, jc, jbOut,
-      eBuy, eBuy2, eSell: edges(sell1), eSell2: edges(sell2),
+      bs, ss, rsi6, pos, buyRail, sellRail, dt, jbIn, jc, jbOut, effPos,
+      eBuy, eBuy2, eBuy2Src, eSell: edges(sell1), eSell2: edges(sell2),
+      buySig, sellSig,
     };
   }
 
-  /* ---------------- 月线闸门（与 engine.py 同规则：有多少算多少） ---------------- */
-  function monthlyGate(dates, closes, cfg, monthlyTime) {
-    const g = cfg.gate, partial = isPartialLast(dates, "M");
-    const confN = closes.length - (partial ? 1 : 0);
+  /* ---------------- 月线闸门（D3：固定 MA12 / 3 月；样本不足 → 不判方向） ---------------- */
+  /* A26：monthlyTime 真正生效 —— 只用前 monthlyTime 根已确认月线计算（PIT 时点化闸门，A2 用）。
+     A2：monthlyGateSeries() 逐月给出「当时」的闸门状态，每个信号按信号日当时的闸门判定，
+         与 phase3 引擎 map_gate 同口径（searchsorted right-1 取 ≤ 信号日的最后一根月线）。 */
+  function monthlyGate(dates, closes, cfg, monthlyTime, nowIso) {
+    const g = cfg.gate, partial = isPartialLast(dates, "M", nowIso);
+    const confAll = closes.length - (partial ? 1 : 0);
+    const useN = (monthlyTime == null) ? confAll
+      : Math.max(0, Math.min(confAll, Math.floor(monthlyTime)));
     const needN = g.ma_n, wantBack = g.slope_months, eps = g.slope_eps;
-    if (confN < 3) {
+    const needBars = needN + wantBack;        // D3：MA12 + 3 个月回看，缺一不可
+    const series = nan(closes.length);
+    if (useN < needBars) {
       return { dir: "数据不足", ma12: null, slopePct: null, veto: false, status: "insufficient",
         maN: 0, slopeBars: 0, short: true,
-        text: "月线只有 " + Math.max(confN, 0) + " 根（不足 3 根），算不出方向；不否决买点，仓位档照给（样本不足）",
-        partial, ma12Series: nan(closes.length), bars: confN };
+        text: "月线可用 " + useN + " 根（需 " + needBars + " 根 = MA" + needN + " + " + wantBack +
+          " 个月），样本不足 → 不判方向、不否决买点",
+        partial, ma12Series: series, bars: useN };
     }
-    const maN = Math.min(needN, confN - 1);          // 至少留 2 个 MA 点
-    const m = ma(closes.slice(0, confN), maN);
-    const i = confN - 1;
-    const back = Math.min(wantBack, confN - maN);     // 可用 MA 点数 - 1
-    const anchor = back > 0 ? m[i - back] : NaN;
-    const slope = (back > 0 && isNum(anchor)) ? (m[i] / anchor - 1) * 100 : null;
-    const short = maN !== needN || back !== wantBack;
-    const label = "MA" + maN;
+    const m = ma(closes.slice(0, useN), needN);
+    const i = useN - 1;
+    const back = wantBack;
+    const anchor = m[i - back];
+    const slope = (isNum(anchor) && anchor > 0 && isNum(m[i])) ? (m[i] / anchor - 1) * 100 : null;
+    const short = false;                      // D3：口径固定，不再随样本缩短（不同 ETF 可横向比）
+    const label = "MA" + needN;
     let dir, veto, status, text, slopeVal = slope;
     if (slope === null) {
       dir = "数据不足"; veto = false; status = "insufficient";
-      text = "月线可用 " + confN + " 根，" + label + " 只有 1 个点，算不出斜率；不否决买点（样本不足）";
+      text = "月线可用 " + useN + " 根，" + label + " 起点无效，算不出斜率；不否决买点（样本不足）";
     } else {
       dir = slope > eps ? "向上" : slope < -eps ? "向下" : "走平";
       veto = dir === "向下";
@@ -337,20 +359,89 @@
       text = "月线 " + label + " " + m[i].toFixed(3) + "，近 " + back + " 个月 " +
         (slope > 0 ? "+" : "") + slope.toFixed(1) + "% → " + dir +
         (veto ? "：周线买点降为观察" : "：不否决周线买点");
-      if (short) text += "（样本短：月线 " + confN + " 根，斜率按 " + back + " 个月）";
     }
-    const series = nan(closes.length);
-    for (let k = 0; k < confN; k++) series[k] = m[k];
+    for (let k = 0; k < useN; k++) series[k] = m[k];
     return { dir, ma12: isNum(m[i]) ? +m[i].toFixed(4) : null,
       slopePct: slopeVal === null ? null : +slopeVal.toFixed(2),
-      veto, status, text, maN, slopeBars: back, short,
-      partial, ma12Series: series, bars: confN };
+      veto, status, text, maN: needN, slopeBars: back, short,
+      partial, ma12Series: series, bars: useN };
+  }
+
+  /* A2：逐月 PIT 闸门序列（每月只用它及以前的月线算状态） */
+  function monthlyGateSeries(dates, closes, cfg, nowIso) {
+    const partial = isPartialLast(dates, "M", nowIso);
+    const confN = closes.length - (partial ? 1 : 0);
+    const out = [];
+    for (let j = 0; j < confN; j++) {
+      const st = monthlyGate(dates, closes, cfg, j + 1, nowIso);
+      out.push({ date: dates[j], dir: st.dir, veto: st.veto, status: st.status,
+        slopePct: st.slopePct, ma12: st.ma12, maN: st.maN, slopeBars: st.slopeBars,
+        short: st.short, text: st.text });
+    }
+    return out;
+  }
+
+  /* A2：取「日期 ≤ 给定日」的最后一根月线闸门（与 phase3 map_gate 同口径：searchsorted right-1）。
+     F-06：原实现是线性扫描 + `else break`，隐含依赖 mdates 已升序（未排序会静默取错闸门）。
+     现改为二分查找（对已排序序列等价），并加升序断言 —— 不满足即抛错，不静默错配。 */
+  function gateAtDate(series, mdates, d) {
+    if (!series || !series.length) return null;
+    for (let j = 1; j < mdates.length; j++) {
+      if (mdates[j] < mdates[j - 1]) throw new Error("gateAtDate: mdates 非升序（" + mdates[j - 1] + " → " + mdates[j] + "）");
+    }
+    let lo = 0, hi = series.length - 1, hit = null;
+    while (lo <= hi) {                       // 最后一个 mdates[j] <= d
+      const mid = (lo + hi) >> 1;
+      if (mdates[mid] <= d) { hit = mid; lo = mid + 1; } else hi = mid - 1;
+    }
+    return hit === null ? null : series[hit];
   }
 
   function round(v, n) {
     if (!isNum(v)) return null;
     const p = Math.pow(10, n == null ? 4 : n);
     return Math.round(v * p) / p;
+  }
+
+  /* A3：唯一的「同根择一」规则 —— ① bar 索引大者优先；② 同 bar 强度大者优先；
+     ③ 强度相同则副图一优先。收盘口径与盘中口径共用本函数，消除双轨。 */
+  function pickEvent(list) {
+    let best = null;
+    for (const e of list) {
+      if (!best) { best = e; continue; }
+      if (e.i > best.i) { best = e; continue; }
+      if (e.i < best.i) continue;
+      const eS = e.strength || 0, bS = best.strength || 0;
+      if (eS > bS) { best = e; continue; }
+      if (eS < bS) continue;
+      const eSub1 = e.indicator === "tdx_sub1_event";
+      const bSub1 = best.indicator === "tdx_sub1_event";
+      if (eSub1 && !bSub1) best = e;
+    }
+    return best;
+  }
+
+  /* D2：实测「该主图标记 bar 距其之前最近一个**至今未被跌破的低点**」的 bar 距离（因果，不用未来数据）。
+     F-05：原命名与注释称「已确认低/高点」，但确认窗被 Math.min(nBars-1, j+w, i) 截断，
+     实际判据只是「截至信号 bar 未被跌破」——不构成真确认（真确认需信号 bar 之后的数据）。
+     故函数更名为 unbrokenSinceLow/High，注释与实现对齐；算不出 → null（显示「不可计算」）。 */
+  function unbrokenSinceLow(i, side, hs, ls, nBars) {
+    const w = 2, span = 26, arr = side === "buy" ? ls : hs;
+    for (let j = i - 1; j >= Math.max(0, i - span); j--) {
+      const v = arr[j];
+      if (!isNum(v)) continue;
+      let extreme = true, confirmed = true;
+      for (let t = Math.max(0, j - w); t <= Math.min(nBars - 1, j + w, i); t++) {
+        if (!isNum(arr[t])) { extreme = false; break; }
+        if (side === "buy" ? arr[t] < v : arr[t] > v) { extreme = false; break; }
+      }
+      if (!extreme) continue;
+      for (let t = j + 1; t <= Math.min(nBars - 1, j + w, i); t++) {
+        if (!isNum(arr[t]) || (side === "buy" ? arr[t] < v : arr[t] > v)) { confirmed = false; break; }
+      }
+      if (confirmed) return i - j;
+    }
+    return null;
   }
 
   /* ---------------- 单只标的 ---------------- */
@@ -363,18 +454,26 @@
     const o = wRows.map(r => r[1]), c = wRows.map(r => r[2]);
     const h = wRows.map(r => r[3]), l = wRows.map(r => r[4]);
     const n = dates.length;
-    const partialW = isPartialLast(dates, "W");
+    const partialW = isPartialLast(dates, "W", nowIso);
     const confW = new Array(n).fill(true);
     if (partialW) confW[n - 1] = false;
     const wTime = partialW ? nowIso : barTime(dates[n - 1]);
 
     const main = mainSeries(o, h, l, c);
     const mtm = c.map((v, i) => v - (c[i - 2] !== undefined ? c[i - 2] : NaN));
-    const zl = div(ema(ema(mtm, 9), 9), ema(ema(abs(mtm), 9), 9), 1e-9).map(v => v * 100);
-    const sub = sub2Series(o, h, l, c, zl, cfg);
+    /* D1（呈现层，数值不变）：zlSub1 = 信号口径（EMA9 双层，不含 0.15×e34）——
+       副图一/副图二、全部买卖判定与历史回测都用它；
+       zlMain = 主图结构口径（含 0.15×e34，见 mainSeries），只作结构参考，不进信号。 */
+    const zlSub1 = div(ema(ema(mtm, 9), 9), ema(ema(abs(mtm), 9), 9), 1e-9).map(v => v * 100);
+    const sub = sub2Series(o, h, l, c, zlSub1, cfg);
 
     const mdates = mRows.map(r => r[0]);
-    const gate = monthlyGate(mdates, mRows.map(r => r[2]), cfg);
+    const mcloses = mRows.map(r => r[2]);
+    const gate = monthlyGate(mdates, mcloses, cfg, null, nowIso); // 当前最新月线闸门（展示用）
+    /* A2：信号级闸门序列（point-in-time）—— 第 j 根已确认月线的闸门只用它及以前的数据算；
+       与 phase3 引擎 monthly_gate_series / map_gate 同规则（searchsorted right-1）。 */
+    const gateSeries = monthlyGateSeries(mdates, mcloses, cfg, nowIso);
+    const gateAtBar = i => gateAtDate(gateSeries, mdates, dates[i]);
 
     const chart = cfg.chart || { weekly_bars: 96, monthly_bars: 60 };
     const start = Math.max(0, n - chart.weekly_bars);
@@ -384,7 +483,10 @@
 
     function add(i, side, word, strength, set, reason) {
       const conf = !!confW[i];
-      const m = { i, side, word, strength, confirmed: conf, barTime: bt(i) };
+      /* A2：每个信号带自己的「信号时点闸门」（PIT），与「当前闸门」分开显示；
+           这样历史买点不再被最新月线闸门否决（31.2% 结论相反的根因）。 */
+      const m = { i, side, word, strength, confirmed: conf, barTime: bt(i),
+        gateAtSignal: gateAtBar(i) };
       marks[set].push(m);
       if (set !== "main") events.push(Object.assign({ indicator:
         set === "sub1" ? "tdx_sub1_event" : "tdx_sub2_event" }, m, { reason }));
@@ -394,28 +496,34 @@
     const eJc = edges(sub.jc.map((v, j) => v && !sub.jbOut[j]));
     const eJbOut = edges(sub.jbOut);
     for (let i = 0; i < n; i++) {
-      const mstr = rail => Math.min(100, Math.abs(c[i] / rail - 1) * 2000);
+      // A10：rail 可能为 NaN（样本不足），此时强度取 0 而不是 NaN；并保留 0–100 上限
+      const mstr = rail => (isNum(rail) && rail > 0) ? Math.min(100, Math.abs(c[i] / rail - 1) * 2000) : 0;
       if (main.jbBuy[i]) add(i, "buy", "购", mstr(main.buy[i]), "main", "");
       else if (main.normalBuy[i]) add(i, "buy", "多", mstr(main.buy[i]), "main", "");
       if (main.normalSell[i]) add(i, "sell", "卖出", mstr(main.sell[i]), "main", "");
       if (main.nextKong[i]) add(i, "sell", "空", mstr(main.sell[i]), "main", "");
 
-      if (eJbIn[i]) add(i, "buy", "买2", 75, "sub1", "周线主力线 zl=" + zl[i].toFixed(1) + " ≤ " + cfg.sub1.buy2);
-      else if (eDt[i]) add(i, "buy", "定买", 60, "sub1", "周线主力线 zl=" + zl[i].toFixed(1) + " ≤ " + cfg.sub1.buy);
-      if (eJc[i]) add(i, "sell", "定卖", 60, "sub1", "周线主力线 zl=" + zl[i].toFixed(1) + " ≥ " + cfg.sub1.sell);
-      else if (eJbOut[i]) add(i, "sell", "卖2", 75, "sub1", "周线主力线 zl=" + zl[i].toFixed(1) + " ≥ " + cfg.sub1.sell2);
+      if (eJbIn[i]) add(i, "buy", "买2", 75, "sub1", "周线主力线 zl=" + zlSub1[i].toFixed(1) + " ≤ " + cfg.sub1.buy2);
+      else if (eDt[i]) add(i, "buy", "定买", 60, "sub1", "周线主力线 zl=" + zlSub1[i].toFixed(1) + " ≤ " + cfg.sub1.buy);
+      if (eJc[i]) add(i, "sell", "定卖", 60, "sub1", "周线主力线 zl=" + zlSub1[i].toFixed(1) + " ≥ " + cfg.sub1.sell);
+      else if (eJbOut[i]) add(i, "sell", "卖2", 75, "sub1", "周线主力线 zl=" + zlSub1[i].toFixed(1) + " ≥ " + cfg.sub1.sell2);
 
       if (sub.eBuy[i]) add(i, "buy", "买", 60, "sub2", "六维买强度 " + sub.bs[i].toFixed(1));
-      else if (sub.eBuy2[i]) add(i, "buy", "倍买", 90, "sub2", "六维买强度 " + sub.bs[i].toFixed(1));
+      else if (sub.eBuy2[i]) add(i, "buy", "倍买", 90, "sub2",
+        sub.eBuy2Src[i] === "backup"
+          ? "backup 旁路（低于上次买点 3%、POS≤" + cfg.sub2.pos_low + "），六维强度 " + sub.bs[i].toFixed(1)
+          : "六维买强度 " + sub.bs[i].toFixed(1));
       if (sub.eSell[i]) add(i, "sell", "卖", 60, "sub2", "五维卖强度 " + sub.ss[i].toFixed(1));
       else if (sub.eSell2[i]) add(i, "sell", "倍卖", 90, "sub2", "五维卖强度 " + sub.ss[i].toFixed(1));
     }
 
     const lastConfirmed = partialW ? n - 2 : n - 1;
     const confEvents = events.filter(e => e.confirmed);
-    let latest = null;
-    // 同一根 K 线上多个指标同时成立时取先出现的（副图一优先），与 Python max 行为一致
-    confEvents.forEach(e => { if (!latest || e.i > latest.i) latest = e; });
+    /* A3：收盘口径与盘中口径共用 pickEvent（唯一择一规则），不再各写一套。 */
+    const latest = pickEvent(confEvents);
+    /* A2：信号时点闸门（point-in-time）—— 该信号发生时那根月线算出来的闸门；
+       与 phase3 引擎 map_gate 完全同口径。最新月线闸门 gate 只作「当前环境」参考。 */
+    const sigGate = (latest && latest.gateAtSignal) ? latest.gateAtSignal : gate;
     const age = latest ? lastConfirmed - latest.i : null;
     const ttl = cfg.ttlBars || 4;
     const expired = latest ? age > ttl : false;
@@ -423,13 +531,22 @@
       const mc = marks.main.filter(m => m.confirmed);
       if (!mc.length) return null;
       const m = mc[mc.length - 1];
+      /* D2：滞后不再是编造的 15/9 周 —— 实测「该标记 bar 距其之前最近一个已确认低/高点」的 bar 距离；
+         算不出就显示「不可计算」（因果口径：只用该标记 bar 及以前的数据）。 */
+      const lag = unbrokenSinceLow(m.i, m.side, h, l, n);
+      /* F-09：只保留 lagText（不再并存 lagWeeks —— 两个字段易再漂移；app.js 只用 lagText）。
+         F-05 措辞同步：判据是「截至信号 bar 未被跌破」，不是真确认，故用「未被跌破」而非「已确认」。 */
       return { word: m.word, side: m.side, barTime: m.barTime,
-        lagWeeks: m.side === "buy" ? 15 : 9,
-        text: "主图 " + m.word + "（结构，滞后 " + (m.side === "buy" ? 15 : 9) + " 周）" };
+        lagText: lag == null ? "滞后不可计算（信号前 26 根内无尚未跌破的低/高点）"
+          : "滞后 " + lag + " 根周线（距信号 bar 之前、最近一个截至信号当日尚未跌破的" + (m.side === "buy" ? "低点" : "高点") + "）",
+        text: "主图 " + m.word + "（结构，" + (lag == null ? "滞后不可计算" : "滞后 " + lag + " 根周线") + "）" };
     })();
 
     let decision, signal = null;
     const why = [];
+    /* F-04：两闸门结论是否不一致（当前闸门 vs 信号时点闸门）——用于 decision.reason 的显式标注 */
+    const dualGateDiff = (latest && latest.gateAtSignal && gate &&
+      (!!latest.gateAtSignal.veto) !== (!!gate.veto));
     if (!latest) {
       decision = { action: "无信号", band: null, tone: "hold", executable: false,
         reason: "近 4 周没有收盘确认的副图一/副图二信号，按「不动」处理。" };
@@ -437,38 +554,76 @@
       const word = latest.word, side = latest.side, strength = latest.strength;
       why.push("周线 · " + (latest.indicator === "tdx_sub1_event" ? "副图一档位" : "副图二扳机") +
         "：" + word + "（强度 " + strength.toFixed(0) + "），" + latest.barTime.slice(0, 10) + " 收盘确认");
-      why.push("月线 · " + (gate.status === "insufficient" ? gate.text :
+      /* A2：当前闸门与「信号时点闸门」分栏显示；判定用信号时点闸门（与 phase3 map_gate 同口径）。 */
+      why.push("月线 · 当前 " + (gate.status === "insufficient" ? gate.text :
         "MA" + (gate.maN || 12) + " " + (isNum(gate.ma12) ? gate.ma12.toFixed(3) : "—") +
         "，近 " + (gate.slopeBars || 3) + " 个月 " + (gate.slopePct > 0 ? "+" : "") +
         (isNum(gate.slopePct) ? gate.slopePct.toFixed(1) : "—") + "% → " + gate.dir +
         "（" + (gate.veto ? "否决买点" : "放行") + "）"));
+      why.push("月线 · 信号时点 " + latest.barTime.slice(0, 10) + " " +
+        (sigGate.status === "insufficient" ? sigGate.text :
+          "MA" + (sigGate.maN || 12) + " " + (isNum(sigGate.ma12) ? sigGate.ma12.toFixed(3) : "—") +
+          "，近 " + (sigGate.slopeBars || 3) + " 个月 " + (sigGate.slopePct > 0 ? "+" : "") +
+          (isNum(sigGate.slopePct) ? sigGate.slopePct.toFixed(1) : "—") + "% → " + sigGate.dir +
+          "（" + (sigGate.veto ? "当时否决买点" : "当时放行") + "）"));
       why.push("位置 · 收盘 " + c[lastConfirmed].toFixed(3) + "，买入轨 " +
         (isNum(main.buy[lastConfirmed]) ? main.buy[lastConfirmed].toFixed(3) : "—") + "、卖出轨 " +
         (isNum(main.sell[lastConfirmed]) ? main.sell[lastConfirmed].toFixed(3) : "—") + "（XMA32/XMA20 causal）");
-      why.push("过滤 · RSI6 " + sub.rsi6[lastConfirmed].toFixed(1) + "、POS250 " +
-        (isNum(sub.pos[lastConfirmed]) ? sub.pos[lastConfirmed].toFixed(2) : "—") + "（副图二三重过滤实际门槛 ≤0.10）");
+      /* A6：证据行按信号来源分别生成 —— 只有副图二买点才真的经过 RSI6/POS250 三重过滤，
+         副图一档位与卖点不展示未施加的过滤条件。 */
+      if (side === "buy" && latest.indicator === "tdx_sub2_event") {
+        why.push("过滤 · RSI6 " + sub.rsi6[lastConfirmed].toFixed(1) + " < " + cfg.sub2.rsi_lt +
+          "、POS250 " + (isNum(sub.pos[lastConfirmed]) ? sub.pos[lastConfirmed].toFixed(2) : "—") +
+          " ≤ " + sub.effPos + "（副图二三重过滤实际门槛 = min(pos_low " + cfg.sub2.pos_low +
+          ", pos_deep " + cfg.sub2.pos_deep + ")，两参数并存取更严者）");
+      } else if (side === "buy") {
+        why.push("过滤 · 副图一档位（纯主力线 zl 阈值），不经过 RSI6/POS250 买侧过滤");
+      } else {
+        why.push("证据 · 主力线 zl ≥ " + cfg.sub1.sell + "（副图一档位）/ 五维卖强度 > " +
+          cfg.sub2.strength_thr + "（副图二扳机）；卖点不适用 RSI6/POS250 买侧过滤");
+      }
       why.push("失效 · 再出现反向信号、或距本次买点超过 " + ttl + " 根周线即失效");
       if (expired) {
         decision = { action: "无新信号", band: null, tone: "hold", executable: false,
           reason: "最近一次周线" + word + "在 " + latest.barTime.slice(0, 10) + "，已过 " + age +
-            " 根 K 线（有效期 " + ttl + " 根），不再执行。" };
+            " 根 K 线（有效期 " + ttl + " 根），不再执行。" +
+            /* F-04 断言覆盖：过期信号同样要能看出两个闸门是否一致（否则「不再执行」看不出是
+               环境否决还是信号本身无效） */
+            (dualGateDiff ? "。⚠ 双闸门不一致：信号当时放行（" + sigGate.dir + "），当前环境已转" + gate.dir
+                          + "——决策按当前闸门，信号有效性按信号时点闸门" : "") };
       } else if (side === "buy") {
+        /* A2：当前决策按「当前月线闸门」（最新已确认月线）判断 —— 此刻要不要动手，看的是现在；
+           同时把该信号「当时」的闸门状态一并给出（signal.gateAtSignal），与 phase3 map_gate 同口径，
+           供逐根核对工作台与回测是否同结论。 */
+        /* F-04：决策层双闸门并列（主理人裁决，不二选一）：
+             ① 决策依据 = **当前闸门**（回答"现在要不要动手"）；
+             ② 同屏必须显式显示**信号时点闸门**（回答"这个信号当时是否有效"）；
+             ③ 两者不一致时 reason 必须含明确措辞（断言见发布前检查脚本）。 */
         if (gate.veto) {
           decision = { action: "观察", band: [0, 0], tone: "watch", executable: false,
-            reason: "周线 " + word + " 成立，但" + gate.text + "；按规则不加仓。" };
+            reason: "周线 " + word + " 成立，但当前月线闸门" + gate.text + "；按规则不加仓。" +
+              (sigGate.veto ? "" : "。⚠ 双闸门不一致：信号当时放行（" + sigGate.dir + "），当前环境已转" + gate.dir + "——决策按当前闸门（现在不动手），信号有效性按信号时点闸门（当时成立）") };
         } else {
           const band = (word === "倍买" || word === "买2") ? [8, 12] : [4, 8];
           decision = { action: "建仓", band, tone: "buy", executable: true,
-            reason: "周线 " + word + " 成立，月线不否决；单只 " + band[0] + "–" + band[1] + "%，分两笔。" };
+            reason: "周线 " + word + " 成立，当前月线闸门不否决；单只 " + band[0] + "–" + band[1] + "%，分两笔。" +
+              (sigGate.veto ? "。⚠ 双闸门不一致：信号当时被否决（" + sigGate.dir + "），当前环境已转" + gate.dir + "——决策按当前闸门（现在可动手），信号有效性按信号时点闸门（当时不成立）" : "") };
         }
       } else {
         decision = { action: "减仓", band: [0, 2], tone: "sell", executable: true,
           reason: "周线 " + word + " 成立，月线方向不阻挡卖侧；减到 0–2%，跌破卖出轨清仓。" };
       }
       signal = { side, word, strength, barTime: latest.barTime, indicator: latest.indicator,
-        ageBars: age, confirmed: true, expired: !!expired, reason: latest.reason };
+        ageBars: age, confirmed: true, expired: !!expired, reason: latest.reason,
+        /* A2：信号时点闸门（PIT）—— 与 phase3 map_gate 同口径，供逐根核对 */
+        gateAtSignal: sigGate && sigGate.date ? { date: sigGate.date, dir: sigGate.dir,
+          veto: sigGate.veto, status: sigGate.status, slopePct: sigGate.slopePct } : null };
     }
-    if (latest && gate.veto) why.push("闸门 · 月线转平/向上后，本次观察才恢复为 4–8%");
+    /* A7：闸门提示只在买侧且确实被闸门拦下时追加；恢复档位按原信号类型（不再写死 4–8%）。 */
+    if (latest && gate.veto && latest.side === "buy") {
+      const rb = (latest.word === "倍买" || latest.word === "买2") ? [8, 12] : [4, 8];
+      why.push("闸门 · 月线转平/向上后才恢复为 " + rb[0] + "–" + rb[1] + "%（按原信号类型）");
+    }
     decision.why = why;
     const sample = {
       bars: n, confirmed: confW.filter(Boolean).length, standard: 60, short: n < 60,
@@ -554,7 +709,7 @@
       weekly: weeklyPayload, monthly: monthlyPayload, marks: sliceMarks,
       metrics: {
         barTime: bt(lastConfirmed), close: round(c[lastConfirmed]),
-        zlMain: round(main.zl[lastConfirmed], 1), zlSub1: round(zl[lastConfirmed], 1),
+        zlMain: round(main.zlMain[lastConfirmed], 1), zlSub1: round(zlSub1[lastConfirmed], 1),
         bs: round(sub.bs[lastConfirmed], 1), ss: round(sub.ss[lastConfirmed], 1),
         rsi6: round(sub.rsi6[lastConfirmed], 1), pos250: round(sub.pos[lastConfirmed], 2),
         railBuy: round(main.buy[lastConfirmed]), railSell: round(main.sell[lastConfirmed]),
@@ -571,7 +726,15 @@
   }
 
   /* ---------------- 取数 ---------------- */
-  function prefixOf(code) { return "569".indexOf(code[0]) >= 0 ? "sh" : "sz"; }
+  /* A20 + F-07：按代码段判定交易所。
+     沪市：51/52/53/56/58/59/60 开头（ETF/LOF）、688/689（科创板）、9（B 股，本池无）；
+     深市：15/16/18（ETF/LOF）、00/30（主板）、8/4 开头（北交所）；
+     未知前缀 → 抛错（宁可拒取数，也不静默取错市场）。 */
+  function prefixOf(code) {
+    if (/^(51|52|53|56|58|59|60|68|689|9)/.test(code)) return "sh";
+    if (/^(15|16|18|00|30|8|4)/.test(code)) return "sz";
+    throw new Error("prefixOf: 未知代码段前缀，拒绝取数：" + code);
+  }
   function parseKline(txt, symbol, period) {
     let j;
     try { j = JSON.parse(txt); } catch (e) {
@@ -588,7 +751,7 @@
       if (row.some(v => !isFinite(v))) return;
       out.push([r[0]].concat(row));
     });
-    out.sort((a, b) => a[0] < b[0] ? -1 : 1);
+    out.sort((a, b) => a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0));   // A21：相等时返回 0
     return out;
   }
   async function fetchKline(code, period, count) {
@@ -614,176 +777,6 @@
     return null;
   }
 
-  /* ---------------- 实时快照（腾讯 qt.gtimg.cn，失败退新浪 hq） ---------------- */
-  function decodeText(buf) {
-    try { return new TextDecoder("gbk").decode(buf); }
-    catch (e) { return new TextDecoder("utf-8").decode(buf); }   // 数字字段是 ASCII，解不出中文也不影响
-  }
-  function parseSnapTencent(text) {
-    const out = {};
-    const re = /v_([a-z]{2}\d{6})="([^"]*)"/g;
-    let m;
-    while ((m = re.exec(text))) {
-      const f = m[2].split("~");
-      if (f.length < 35) continue;
-      const price = +f[3];
-      if (!isFinite(price) || price <= 0) continue;
-      const t = String(f[30] || "");
-      out[m[1].slice(2)] = {
-        price, prevClose: +f[4], open: +f[5], high: +f[33], low: +f[34],
-        changePct: +f[32], rawTime: t,
-        date: t.length >= 8 ? t.slice(0, 4) + "-" + t.slice(4, 6) + "-" + t.slice(6, 8) : "",
-        clock: t.length >= 14 ? t.slice(8, 10) + ":" + t.slice(10, 12) + ":" + t.slice(12, 14) : "",
-      };
-    }
-    return out;
-  }
-  function parseSnapSina(text) {
-    const out = {};
-    const re = /hq_str_([a-z]{2}\d{6})="([^"]*)"/g;
-    let m;
-    while ((m = re.exec(text))) {
-      const f = m[2].split(",");
-      if (f.length < 32) continue;
-      const price = +f[3];
-      if (!isFinite(price) || price <= 0) continue;
-      out[m[1].slice(2)] = {
-        price, prevClose: +f[2], open: +f[1], high: +f[4], low: +f[5],
-        changePct: +f[2] ? (price / +f[2] - 1) * 100 : null,
-        date: String(f[30] || ""), clock: String(f[31] || ""),
-      };
-    }
-    return out;
-  }
-  async function getBuf(url, ms) {
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), ms || 12000);
-    try {
-      const res = await fetch(url, { signal: ctrl.signal, cache: "no-store" });
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      return await res.arrayBuffer();
-    } finally { clearTimeout(timer); }
-  }
-  async function snapTencent(codes) {
-    const syms = codes.map(c => prefixOf(c) + c);
-    const buf = await getBuf(SNAP_API + syms.join(",") + "&_=" + Date.now());
-    const map = parseSnapTencent(decodeText(buf));
-    if (!Object.keys(map).length) throw new Error("快照为空");
-    return map;
-  }
-  async function snapSina(codes) {
-    const syms = codes.map(c => prefixOf(c) + c);
-    const buf = await getBuf(SINA_HQ + syms.join(","));
-    const map = parseSnapSina(decodeText(buf));
-    if (!Object.keys(map).length) throw new Error("返回为空或被跨域拦截");
-    return map;
-  }
-
-  /* 只把最新价并进“本周”那根周线：收盘价换成快照价，最高/最低取并集。
-   * 返回 false 表示这根本周 K 线还没取到（例如周一开盘前），交给全量日线处理。 */
-  function mergePrice(rows, s) {
-    const n = rows.length;
-    if (!n) return "没有周线";
-    const last = rows[n - 1];
-    if (!s || !isNum(s.price) || s.price <= 0) return "快照价无效";
-    if (weekStart(last[0]) !== weekStart(bjToday())) return "周线还没到本周";
-    if (s.date && s.date < last[0]) return "快照日期早于最后一根";
-    const r = last.slice();
-    r[2] = s.price;
-    if (isNum(s.high) && s.high > 0) r[3] = Math.max(r[3], s.high);
-    if (isNum(s.low) && s.low > 0) r[4] = Math.min(r[4], s.low);
-    rows[n - 1] = r;
-    return "";
-  }
-
-  function needFull(maxAgeMs) {
-    if (!Object.keys(BARS).length) return "还没取到周线/月线";
-    if (Date.now() - FULL_AT > (maxAgeMs || 30 * 60000)) return "日线超过 " + Math.round((maxAgeMs || 30 * 60000) / 60000) + " 分钟";
-    const c0 = Object.keys(BARS)[0];
-    const w = (BARS[c0] || {}).w || [];
-    if (w.length && weekStart(w[w.length - 1][0]) !== weekStart(bjToday()) && isOpenNow()
-        && Date.now() - FULL_AT > 120000)
-      return "本周 K 线还没取到";
-    return "";
-  }
-
-  /* 快照轮：只改最后一根 + 用同一套 analyze 重算，结论/清单/闸门口径与全量完全一致 */
-  async function refreshSnapshot(base, opts) {
-    opts = opts || {};
-    const cfg = base.meta.config;
-    const codes = opts.codes || base.order.slice();
-    const nowIso = bjNowIso();
-    let snap, source;
-    const errs = [];
-    try {
-      snap = await snapTencent(codes);
-      source = "腾讯快照";
-    } catch (e) {
-      errs.push("腾讯快照失败（" + (e.message || e) + "）");
-      try {
-        snap = await snapSina(codes);
-        source = "新浪备用";
-      } catch (e2) {
-        errs.push("新浪备用失败（" + (e2.message || e2) + "）");
-        throw new Error(errs.join("；"));
-      }
-    }
-    const items = {}, failed = [], skipped = [];
-    let done = 0;
-    for (let i = 0; i < codes.length; i++) {
-      const code = codes[i];
-      const old = base.items[code] || {};
-      const bars = BARS[code];
-      const s = snap[code];
-      let keepNote = "";
-      if (!bars) keepNote = "本轮没有日线底稿";
-      else if (!s) keepNote = "快照没有这只";
-      else keepNote = mergePrice(bars.w, s);
-      let item = null;
-      if (!keepNote) {
-        try {
-          item = analyze(code, old.name || code, bars.w, bars.m, cfg, nowIso).item;
-          item.live = { price: s.price, at: nowIso, clock: s.clock || bjNowIso().slice(11, 19),
-            source, changePct: isNum(s.changePct) ? s.changePct : null,
-            date: s.date || bjToday() };
-        } catch (e) { item = null; keepNote = "重算失败"; }
-      }
-      if (item) items[code] = item;
-      else {
-        items[code] = Object.assign({}, old, { liveStale: true,
-          fetchNote: keepNote + "，沿用上一份" });
-        if (keepNote === "快照没有这只" || keepNote === "重算失败") failed.push(code);
-        else skipped.push(code);
-      }
-      done++;
-      if (opts.onProgress && (done % 4 === 0 || done === codes.length))
-        opts.onProgress(done, codes.length, failed.length);
-      if (done % 6 === 0) await new Promise(r => setTimeout(r, 0));   // 让出主线程，别卡住滚动
-    }
-    const okN = codes.length - failed.length - skipped.length;
-    if (!okN) throw new Error(skipped.length
-      ? "本周 K 线还没生成，快照价暂未并入（等日线更新）"
-      : "本轮没有任何一只可用");
-    const partialBar = Object.keys(items).some(c => ((items[c].weekly || {}).partial));
-    const meta = Object.assign({}, base.meta, {
-      source: source === "新浪备用" ? "sina:hq@browser" : "tencent:qt@browser",
-      sourceLabel: source === "新浪备用"
-        ? "新浪 hq 快照 · 浏览器内重算"
-        : "腾讯实时快照 qt.gtimg.cn · 浏览器内重算",
-      snapshotAt: nowIso,
-      snapshotSource: source,
-      snapshot: { at: nowIso, source, ok: okN, failed, skipped },
-      mode: partialBar ? "intraday" : "close",
-      bars: Object.assign({}, base.meta.bars, { weeklyLast: nowIso }),
-    });
-    const order = Object.keys(items).sort((a, b) => {
-      const ka = rankKey(items[a]), kb = rankKey(items[b]);
-      for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] < kb[i] ? -1 : 1;
-      return 0;
-    });
-    return { meta, order, items };
-  }
-
   function rankKey(it) {
     if (it.status !== "ok") return [4, 0, 0, it.code];
     const order = { buy: 0, watch: 1, sell: 2, hold: 3 };
@@ -806,7 +799,6 @@
         const name = (base.items[code] || {}).name || code;
         const got = await fetchBoth(code);
         if (got) {
-          BARS[code] = { w: got.w, m: got.m, at: nowIso };
           try {
             results[code] = analyze(code, name, got.w, got.m, cfg, nowIso).item;
           } catch (e) { failed.push(code); }
@@ -818,7 +810,6 @@
     const workers = [];
     for (let i = 0; i < 5; i++) workers.push(worker());
     await Promise.all(workers);
-    if (Object.keys(BARS).length) FULL_AT = Date.now();
 
     const items = {};
     base.order.forEach(code => {
@@ -848,24 +839,48 @@
       }
     });
     const okCount = Object.keys(items).filter(c => !items[c].dataStale && items[c].status === "ok").length;
-    const anyPartial = Object.values(items).some(it => (it.weekly || {}).partial);
+    /* A11：mode 随实际数据状态更新 —— 刷新后用「最新一根周线是否未收盘」重算，
+       不再继承快照里的旧 mode（否则收盘后仍显示「盘中预览」）。 */
+    /* F-08：mode 由**全池一致性**推导，且**排除 dataStale**（沿用缓存的标的不能决定
+       "本周是否未收盘"）。判据：所有新鲜标的的末根周线都未收盘才算 intraday；
+       出现新鲜标的已收盘 → eod（周五收盘后应立即切 eod，不再显示"盘中预览"）。 */
+    const freshWeeks = Object.values(items)
+      .filter(it => !it.dataStale && it.weekly && it.weekly.lastDate)
+      .map(it => it.weekly);
+    const partialNow = freshWeeks.length > 0 && freshWeeks.every(w => !!w.partial);
+    /* A12：联网重算后与冻结快照做 zl/rsi6/pos/bs 对拍（能取到的部分），
+       差异写进 meta.fetch.parity 供页面提示「强度可能与回测差一个信号（qfq 因子版本差）」。 */
+    const parity = (() => {
+      const rows = [];
+      Object.keys(results).forEach(code => {
+        const b = base.items && base.items[code] ? base.items[code].metrics : null;
+        const n = results[code] && results[code].metrics ? results[code].metrics : null;
+        if (!b || !n) return;
+        const d = k => (b[k] == null || n[k] == null) ? null : +(n[k] - b[k]).toFixed(4);
+        rows.push({ code, zlSub1: d("zlSub1"), rsi6: d("rsi6"), pos250: d("pos250"), bs: d("bs") });
+      });
+      const bsDims = rows.filter(r => r.bs != null && Math.abs(r.bs) >= 16).length;
+      const hard = rows.filter(r => (r.zlSub1 != null && Math.abs(r.zlSub1) > 0.5) ||
+        (r.rsi6 != null && Math.abs(r.rsi6) > 0.5) || (r.pos250 != null && Math.abs(r.pos250) > 0.01)).length;
+      return { n: rows.length, bsDiffOneDim: bsDims, hardDiff: hard, rows: rows.slice(0, 60),
+        note: "bs 差 ≈16.67 属 qfq 因子版本差（一个维度），非公式错；zl/rsi6/pos 差超阈值才需排查" };
+    })();
     const meta = Object.assign({}, base.meta, {
       generated_at: nowIso,
       source: "tencent:ifzq:qfq@browser",
       sourceLabel: "腾讯 ifzq 前复权 · 浏览器内重算",
       status: (failed.length || Object.values(items).some(i => i.dataStale)) ? "partial" : "ok",
-      mode: anyPartial ? "intraday" : "close",
       lastLiveAt: nowIso,
+      mode: partialNow ? "intraday" : "eod",
       bars: { weeklyLast, weeklyConfirmed: weeklyConf, monthlyConfirmed: monthlyConf },
+      /* A18：取数失败统计不再丢弃（原来硬编码 []）；A19：下限改按池比例（max(5, 30%)）。 */
       fetch: { ok: okCount, staleCodes: Object.keys(items).filter(c => items[c].dataStale),
-        failed: [], minOk: base.meta.fetch.minOk },
+        failed: Array.from(new Set(failed)),
+        minOk: Math.max(5, Math.ceil(total * 0.3)),
+        parity: parity },
     });
     return { meta, order, items };
   }
 
-  window.WB_LIVE = {
-    refresh, refreshSnapshot, analyze, bjNowIso, bjClock, isOpenNow, needFull,
-    hasBars: () => Object.keys(BARS).length > 0,
-    barsAt: () => FULL_AT,
-  };
+  window.WB_LIVE = { refresh, analyze, bjNowIso, bjClock };
 })();

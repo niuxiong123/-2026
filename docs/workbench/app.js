@@ -7,20 +7,8 @@ const state = {
 };
 let DATA = null, OFFLINE = false, CACHE_TS = null, FATAL = "";
 let CAL = null;   // 服务端写的交易日历：{date, trading, indexLast}
-const LIVE = {
-  updating: false, progress: { done: 0, total: 0, fail: 0 }, error: "",
-  at: null, atMs: 0, nextMs: 0, source: "", kind: "", okN: 0, totalN: 0, phaseUsed: "",
-  durMs: 0, fails: 0, forceFull: false,
-};
+const LIVE = { updating: false, progress: { done: 0, total: 0, fail: 0 }, error: "", at: null };
 const LIVE_KEY = "workbench.live.v1";
-const LIVE_API = [
-  ["腾讯实时快照", "https://qt.gtimg.cn/q=sh510300,sz159915",
-    "一次请求带全部标的（GBK 文本）", "access-control-allow-origin: *", true],
-  ["腾讯日线（周/月线前复权）", "https://web.ifzq.gtimg.cn/appstock/app/newfqkline/get?param=sh510300,week,,,400,qfq",
-    "打开页面时用它取周线/月线历史", "access-control-allow-origin: *", true],
-  ["新浪备用（快照）", "https://hq.sinajs.cn/list=sh510300",
-    "仅当腾讯失败时尝试；实测无 ACAO，浏览器直连会被拦", "无 access-control-allow-origin", false],
-];
 
 /* ---------- 工具 ---------- */
 const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => (
@@ -50,23 +38,6 @@ function bjWeekday() {
   return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", weekday: "long" })
     .format(new Date());
 }
-/* 北京时间 HH:MM:SS（不依赖系统时区） */
-function bjHMS(ms) {
-  const d = new Date((ms == null ? Date.now() : ms) + 8 * 3600e3);
-  return d.toISOString().slice(11, 19);
-}
-/* 交易时段只决定“多久拉一次”，不参与任何信号口径 */
-function marketPhase() {
-  if (CAL && CAL.date === bjDate() && CAL.trading === false) return "holiday";
-  const t = new Date(Date.now() + 8 * 3600e3);
-  const dow = t.getUTCDay(), mins = t.getUTCHours() * 60 + t.getUTCMinutes();
-  if (dow === 0 || dow === 6) return "holiday";
-  if ((mins >= 555 && mins < 695) || (mins >= 775 && mins < 910)) return "open";
-  return "closed";
-}
-const liveEvery = () => marketPhase() === "open" ? 60 : 300;
-const phaseText = () => marketPhase() === "open" ? "盘中" :
-  marketPhase() === "holiday" ? "休市" : "收盘后";
 
 function agoText(s) {
   const t = parseTime(s);
@@ -94,36 +65,104 @@ const INLINE = typeof window !== "undefined" && !!window.__WB_DATA__;
 const PLAIN = {
   "定买": "买入", "买2": "强买入", "定卖": "卖出", "卖2": "强卖出",
   "买": "买入", "倍买": "强买入", "卖": "卖出", "倍卖": "强卖出",
-  "购": "结构转多", "多": "结构转多", "空": "结构转空", "卖出": "结构转空",
+  "购": "结构转多", "多": "结构转多", "空": "转空信号", "卖出": "结构转空",
 };
 const SET_NAME = { main: "主图 · 结构", sub1: "副图一 · 档位", sub2: "副图二 · 扳机" };
 const plainWord = w => PLAIN[w] || w || "";
 /* 把引擎句子里的原始指标名换成人话（只换多字词，避免误伤“买入/卖点”） */
+/* A25：只对无歧义的多字词做整句替换；单字「购」「空」若全局替换会把「空间」改成
+   「结构转空间」，故单字词一律走 PLAIN 的整词映射（plainWord）。 */
 const HUMAN = [["倍买", "强买入"], ["倍卖", "强卖出"], ["买2", "强买入"], ["卖2", "强卖出"],
-  ["定买", "买入"], ["定卖", "卖出"], ["购", "结构转多"], ["空", "结构转空"]];
+  ["定买", "买入"], ["定卖", "卖出"]];
 const humanize = s => HUMAN.reduce((t, [a, b]) => t.split(a).join(b), String(s == null ? "" : s));
 
+/* ---------- 免责 / 降级措辞（W1~W8 · C1/C2/C3）----------
+   审计硬条件：用户读到的第一句话必须是「这些依据在历史上并不显著」，不是「六项证据支持买入」。
+   措辞全部集中在本块，页面各处引用同一份文本 —— 改文案只改这里，避免各处分叉漂移。
+   数字全部来自 artifacts/workbench_improvement_backtest.json（可复算），不写无出处的数字。 */
+
+/* C1/W4 第一条：所列依据在历史回测上并不显著 */
+const DISC_NOT_SIGNIFICANT = "所列依据在历史回测上并不显著。";
+/* C1/W4 第二条：四门槛复核 —— 样本量与门槛数绑在一起说。
+   （独立复算：产物里 81 段「四门槛」评估，通过数分布 = 0 通过 55 段 / 1 通过 22 段 / 2 通过 3 段 /
+     3 通过 1 段；最高那 1 段 = B-04·H4「保留信号时点闸门」审计变体，n=29、sample_ok=false(reasons=n<100)，
+     不是任何正式方案的代表性成绩 —— 故不可写成「某个方案已过 3/4、只差一项」。） */
+const GATE_REVIEW = "四门槛复核（块 CI 下沿 > 0 / 剔头部后 > 0 / 超额 > 2pp / 样本外成立）：上线口径 0/4–1/4（H4/H8 = 0/4，H13 = 1/4 且仅 G3 通过），无一全过 —— "
+  + "全量 81 段评估中 55 段 0 通过、22 段 1 通过、3 段 2 通过，仅 1 段达 3/4"
+  + "（样本 29 笔，其块 CI 下沿为负（−0.0298），失败的是 G1「超额显著为正」这条最硬的门槛；"
+  + "G4 样本外仅 9 个判定点（样本内 16 / 样本外 9，切分口径见产物 b04）；"
+  + "且该段是事后按「信号时点闸门放行」筛出的子集，带选择效应）"
+  + "，不构成任何有效性证据。";
+/* C1/W4 第三条：识别更准 ≠ 可交易 alpha */
+const DISC_ALPHA = "识别更准 ≠ 可交易 alpha：本页只证明工作台算得对、证据披露完整，未提高任何命中率或超额的证据强度。";
+/* W2：双闸门并列（静态说明，全局） */
+const DUAL_GATE_NOTE = "双闸门并列：现在要不要动手 = 当前月线闸门；这个信号当时是否成立 = 信号时点闸门（PIT）；两者不一致时标注 ⚠。";
+/* W6：数据边界 + 年度稳健性 + 双闸门计数的参考系 */
+const DATA_BOUNDARY = [
+  "数据边界：行情为 qfq 单一快照回写（历史价含前视），样本为 52 只当前成分 ETF（幸存者偏差）—— 结论不得外推到未来。",
+  "年度稳健性完全未验证：158 个买事件跨 52 只，单年样本常少于 20 笔，不得声称跨年度稳定。",
+  "双闸门不一致的计数有两种统计量：①当前展示的那一笔信号上，26 只标的的当前闸门与信号时点闸门结论不同（其中 24 只为「无新信号」即已过期的防御性披露，2 只为「观察」；26 只中买侧 10、卖侧 16）；②把历史上全部买信号计入，则有 36 例信号事件、涉及 27 只标的。两者的数据完全相同，只是统计对象不同（26 与 27 不是嵌套关系，交集 16 只），不可相减。",
+];
+/* W7：B-19 命中率口径受阻 */
+const B19_NOTE = "B-19 命中率口径受阻：主图信号从未进入回测事件层，当周方向门控对买卖两侧的强度不对称未被量化。";
+/* W1/C2：倍买档位降级 */
+const MULTBUY_CAVEAT = "倍买档位：未验证 / 不可用 —— 该档位 n=12、样本不足（sample_ok=false）、块 CI 不可算；backup 旁路笔绕过 RSI6/POS 买侧过滤（3/3 违例）。";
+const MULTBUY_BAND_TEXT = "不参与仓位分档（未验证）";
+const MULTBUY_REASON = "倍买档位未验证 / 不可用 —— 证据补足前不参与仓位分档，本页不给出该档位的仓位数值";
+const isMultbuyWord = w => String(w == null ? "" : w).indexOf("倍买") >= 0;
+const itemWord = it => ((it && it.signal && it.signal.word) || "");
+const itemIsMultbuy = it => isMultbuyWord(itemWord(it));
+/* C2：引擎 reason / why 里带着「单只 8–12%」，呈现层必须换掉 ——
+   否则卡片写「不参与仓位分档」而文字仍给 8–12%，页面自相矛盾。
+   只在 word=倍买 时替换；band 计算与判定逻辑一字未动（m 保持 301）。 */
+const MB_BAND_RE = new RegExp("单只\\s*8[–\\-—~至]12%", "g");
+const MB_BAND_RE2 = new RegExp("8[–\\-—~至]12%（按原信号类型）", "g");
+function noMultbuyBand(it, txt) {
+  if (!itemIsMultbuy(it)) return txt;
+  return String(txt == null ? "" : txt)
+    .replace(MB_BAND_RE, MULTBUY_REASON)
+    .replace(MB_BAND_RE2, "倍买档位（未验证，不参与仓位分档）");
+}
+/* C1：证据栏顶部的免责块（详情页与列表页共用同一份） */
+function disclaimerBlock() {
+  const st = "margin:8px 0;padding:8px 10px;border-left:3px solid #b8860b;background:rgba(184,134,11,.08);font-size:12px;line-height:1.65";
+  return `<div class="disclaim" style="${st}">
+    <b style="display:block;margin-bottom:2px">识别精度未验证</b>
+    <div>· ${esc(DISC_NOT_SIGNIFICANT)}</div>
+    <div>· ${esc(GATE_REVIEW)}</div>
+    <div>· ${esc(DISC_ALPHA)}</div>
+    <div>· ${esc(DUAL_GATE_NOTE)}</div>
+    <div>· ${esc(B19_NOTE)}</div>
+    ${DATA_BOUNDARY.map(x => `<div style="opacity:.85">· ${esc(x)}</div>`).join("")}
+  </div>`;
+}
+
 /* 强度分档：同一根周线上“几套指标同时成立”——1 浅 / 2 中 / 3 深（全页唯一一套口径） */
-const TIER_TXT = { 1: "1 项", 2: "2 项", 3: "三合 1" };
-function marksAtBar(it, i, side) {
-  const out = [];
-  ["main", "sub1", "sub2"].forEach(set => ((it.marks || {})[set] || []).forEach(m => {
-    if (m.i === i && m.side === side) out.push(Object.assign({ set }, m));
-  }));
-  return out;
-}
-function setsAtTime(it, barTime, side) {
-  const out = [];
-  if (!barTime) return out;
-  ["main", "sub1", "sub2"].forEach(set => ((it.marks || {})[set] || []).forEach(m => {
-    if (m.barTime === barTime && m.side === side) out.push(Object.assign({ set }, m));
-  }));
-  return out;
-}
-function tierCount(it, sig) {
-  const n = sig ? setsAtTime(it, sig.barTime, sig.side).length : 0;
-  return Math.max(1, Math.min(3, n));
-}
+  /* C-17：档位只统计「信号口径」（副图一 + 副图二）；主图结构票不计入 ——
+     主图 zlMain 含 0.15×e34 波动项，与副图同属 zl 家族且更严，416/17746 根（2.34%）
+     阈值判定不一致且 100% 是「副图一说买、主图不说买」，计入会制造虚假「三合」。 */
+  const TIER_TXT = { 1: "1 项", 2: "2 项" };
+  const SIGNAL_SETS = ["sub1", "sub2"];
+  function marksAtBar(it, i, side) {
+    const out = [];
+    ["main", "sub1", "sub2"].forEach(set => ((it.marks || {})[set] || []).forEach(m => {
+      if (m.i === i && m.side === side) out.push(Object.assign({ set }, m));
+    }));
+    return out;
+  }
+  function setsAtTime(it, barTime, side) {
+    const out = [];
+    if (!barTime) return out;
+    ["main", "sub1", "sub2"].forEach(set => ((it.marks || {})[set] || []).forEach(m => {
+      if (m.barTime === barTime && m.side === side) out.push(Object.assign({ set }, m));
+    }));
+    return out;
+  }
+  function tierCount(it, sig) {
+    const n = sig ? setsAtTime(it, sig.barTime, sig.side)
+      .filter(x => SIGNAL_SETS.indexOf(x.set) >= 0).length : 0;
+    return Math.max(1, Math.min(2, n));
+  }
 function tierChip(n, side) {
   const k = (side === "sell" ? "g" : "b") + (n || 1);
   return `<span class="lv ${k}">${TIER_TXT[n] || TIER_TXT[1]}</span>`;
@@ -136,15 +175,7 @@ function mergeLiveCache() {
     if (c && c.data && c.data.items && c.data.meta) {
       const a = Date.parse(c.data.meta.generated_at) || 0;
       const b = Date.parse(DATA.meta.generated_at) || 0;
-      if (a > b) {
-        DATA = c.data;
-        LIVE.at = bjHMS(a);
-        LIVE.atMs = a;
-        LIVE.source = "上次会话抓取";
-        const sm = (c.data.meta.snapshot || {}).ok, fm = (c.data.meta.fetch || {}).ok;
-        LIVE.okN = sm != null ? sm : (fm || 0);
-        LIVE.totalN = Object.keys(c.data.items).length;
-      }
+      if (a > b) { DATA = c.data; LIVE.at = c.data.meta.generated_at; }
     }
   } catch (e) { /* 读不到就用内联快照 */ }
 }
@@ -188,14 +219,8 @@ function freshnessChips() {
   const warnH = (m.config.freshness || {}).warn_hours || 96;
   const errH = (m.config.freshness || {}).error_hours || 336;
   const chips = [];
-  if (window.WB_LIVE) {
-    chips.push(`<span class="f ${LIVE.error ? "stale" : "live"}"><i></i>实时自动拉取 · 每 ${liveEvery()} 秒</span>`);
-  }
-  if (LIVE.error) {
-    chips.push(`<span class="f stale"><i></i>拉取失败 · 显示 ${esc(LIVE.at || "内联")} 的数据</span>`);
-  }
   if (INLINE) {
-    chips.push(`<span class="f"><i></i>本地单文件 · ${LIVE.at ? "已拉取" : "数据已内联"}</span>`);
+    chips.push(`<span class="f"><i></i>本地单文件 · ${LIVE.at ? "已联网更新" : "数据已内联"}</span>`);
   }
   if (m.status !== "ok") {
     const n = ((m.fetch || {}).staleCodes || []).length + ((m.fetch || {}).failed || []).length;
@@ -225,6 +250,8 @@ function modeBar() {
   const el = $("#modebar");
   if (!el || !DATA) return;
   const m = DATA.meta || {};
+  /* A11：mode 由 live.js refresh 按「最新一根周线是否未收盘」重算并写进 meta.mode，
+     这里不再用本机时间猜，收盘后就不会继续显示「盘中预览」。 */
   if (isHoliday()) {
     el.hidden = false;
     el.classList.remove("on");
@@ -258,173 +285,76 @@ function renderStatus() {
   const m = DATA.meta, f = (m.config || {}).freshness || {};
   const warn = f.warn_hours || 96, err = f.error_hours || 336;
   const h = ageHours((m.bars || {}).weeklyLast);
-  let level = "ok";
-  if (h != null && h > warn) level = "warn";
-  if ((h != null && h > err) || m.status !== "ok" || LIVE.error) level = "err";
+  let level = "ok", main = "数据可用";
+  if (m.status !== "ok") { level = "err"; main = "部分标的取数失败 · 已标红"; }
+  else if (h != null && h > err) { level = "err"; main = `行情已超过 ${err} 小时未更新`; }
+  else if (h != null && h > warn) { level = "warn"; main = `行情已超过 ${warn} 小时未更新`; }
 
-  const every = liveEvery();
-  const src = LIVE.source || (INLINE ? "内联快照" : "静态快照");
-  const btn = window.WB_LIVE
-    ? `<button class="livebtn" id="liveBtn" ${LIVE.updating ? "disabled" : ""}>${LIVE.updating ? "拉取中" : "立即拉取"}</button>`
-    : "";
-  let line2;
+  let mode;
   if (LIVE.updating) {
-    line2 = `正在拉取${LIVE.kind || "行情"} ${LIVE.progress.done}/${LIVE.progress.total} · 失败 ${LIVE.progress.fail} 只`;
-  } else if (!window.WB_LIVE) {
-    line2 = "行情脚本没加载成功 · 本次不自动拉取，刷新或联网后重试";
-  } else if (LIVE.error) {
-    line2 = `拉取失败：${LIVE.error} · ${LIVE.at
-      ? `保留 ${LIVE.at} 的上一份（${src}）`
-      : `还没有成功过，显示${INLINE ? "内联快照" : "服务器快照"}`} · 数据未改`;
+    mode = `正在取最新行情 ${LIVE.progress.done}/${LIVE.progress.total}`;
   } else if (LIVE.at) {
-    line2 = `最近一次 ${LIVE.at}（${src}）· 成功 ${LIVE.okN}/${LIVE.totalN} 只${LIVE.durMs ? ` · 用时 ${(LIVE.durMs / 1000).toFixed(1)}s` : ""}`;
+    mode = `联网已更新 ${String(LIVE.at).slice(11, 16)} · 浏览器重算`;
+  } else if (LIVE.error) {
+    mode = "联网更新失败 · 用内联快照";
+  } else if (INLINE) {
+    mode = "本地快照 · 不联网";
   } else {
-    line2 = `尚未拉取 · 显示 ${src} · 每 ${every} 秒自动拉取`;
+    mode = "静态快照 · 无盘中刷新";
   }
-  if (m.status !== "ok" && !LIVE.updating) {
-    const n = ((m.fetch || {}).staleCodes || []).length;
-    if (n) line2 += ` · 另有 ${n} 只沿用缓存`;
-  }
-  el.className = "statusline " + level;
-  el.innerHTML = `
-    <div class="sl1"><span class="dot"></span>
-      <b>${window.WB_LIVE ? `实时自动拉取 · 每 ${every} 秒（${phaseText()}）` : "自动拉取未启用"}</b>
-      <span class="rt" id="liveNext">—</span>
-      ${btn}</div>
-    <div class="sl2"><span>${esc(line2)}</span></div>`;
-  updateCountdown();
+  const btn = window.WB_LIVE
+    ? `<button class="livebtn" id="liveBtn" ${LIVE.updating ? "disabled" : ""}>${LIVE.updating ? "更新中" : "更新"}</button>`
+    : "";
+  el.className = "statusline " + level + (LIVE.error ? " err" : "");
+  el.innerHTML = `<span class="dot"></span>
+    <b>${esc(mode)}${level === "ok" ? "" : " · " + esc(main)}</b>
+    <span class="rt">${esc(String(m.generated_at || "").slice(5, 16).replace("T", " "))} · ${agoText(m.generated_at)}</span>${btn}`;
 }
 
-let LIVE_TIMER = null;
-function updateCountdown() {
-  const el = document.getElementById("liveNext");
-  if (!el) return;
-  if (LIVE.updating) {
-    el.textContent = `拉取中 ${LIVE.progress.done}/${LIVE.progress.total}`;
-    return;
-  }
-  if (!LIVE.nextMs) {
-    el.textContent = navigator.onLine === false ? "离线 · 等联网" : "已暂停";
-    return;
-  }
-  const left = Math.max(0, Math.round((LIVE.nextMs - Date.now()) / 1000));
-  el.textContent = `下次 ${bjHMS(LIVE.nextMs)} · ${left} 秒后`;
-}
-function scheduleLive(delay) {
-  clearTimeout(LIVE_TIMER);
-  const ms = delay == null ? liveEvery() * 1000 : delay;
-  LIVE.phaseUsed = marketPhase();
-  LIVE.nextMs = Date.now() + ms;
-  LIVE_TIMER = setTimeout(liveTick, ms);
-  updateCountdown();
-}
-/* 交易时段切换（如 09:15 开盘、15:10 收盘）时立刻改用新的频率，不等旧周期走完 */
-function maybeReschedule() {
-  if (LIVE.updating) return;
-  const ph = marketPhase();
-  if (ph === LIVE.phaseUsed) return;
-  LIVE.phaseUsed = ph;
-  const left = LIVE.nextMs ? LIVE.nextMs - Date.now() : 0;
-  if (!LIVE.nextMs || left > liveEvery() * 1000) { scheduleLive(); return; }
-  renderStatus();
-}
-async function liveTick() {
-  if (!DATA || !window.WB_LIVE) return;
-  if (document.hidden) { LIVE.nextMs = 0; renderStatus(); return; }
-  await pullLive();
-  scheduleLive();
-}
-/* 只重画跟行情有关的块：台账表单不重建，输入不丢 */
-function renderLiveParts() {
-  freshnessChips(); renderStatus(); modeBar(); headerMeta(); renderPicker();
-  if (state.tab === "today") renderToday();
-  if (state.tab === "list") { renderFilters(); renderList(); }
-}
-
-/* 拉一次：需要日线就走全量，否则只拉快照把最新价并进最后一根周线。
- * 失败不动 DATA，只在状态条标红并写明仍在显示哪一份。 */
-async function pullLive() {
-  if (!window.WB_LIVE || LIVE.updating || !DATA) return;
+async function refreshLive() {
+  if (!window.WB_LIVE || LIVE.updating) return;
   if (navigator.onLine === false) {
-    LIVE.error = "浏览器报告离线（navigator.onLine=false）";
-    LIVE.nextMs = 0;
-    freshnessChips();
+    LIVE.error = "浏览器报告离线";
     renderStatus();
     return;
   }
   LIVE.updating = true;
   LIVE.error = "";
-  LIVE.kind = "";
   LIVE.progress = { done: 0, total: DATA.order.length, fail: 0 };
   renderStatus();
-  await new Promise(r => setTimeout(r, 20));      // 先把“拉取中”画出来
-  const t0 = performance.now();
-  const need = LIVE.forceFull ? "上次快照失败" : window.WB_LIVE.needFull(120 * 60000);
-  const prog = (d, t, f) => { LIVE.progress = { done: d, total: t, fail: f }; renderStatus(); };
+  // 让出主线程，先把“更新中”画出来
+  await new Promise(r => setTimeout(r, 30));
   try {
-    let nd, kind;
-    if (need) {
-      LIVE.kind = "日线（周/月线）";
-      nd = await window.WB_LIVE.refresh(DATA, { onProgress: prog });
-      kind = "kline";
-    } else {
-      LIVE.kind = "快照";
-      nd = await window.WB_LIVE.refreshSnapshot(DATA, { onProgress: prog });
-      kind = "snapshot";
-    }
-    if (!nd || !nd.meta || !nd.items) throw new Error("返回数据不完整");
-    if (kind === "kline" && (nd.meta.fetch.ok || 0) < 5)
-      throw new Error("可用标的只有 " + (nd.meta.fetch.ok || 0) + " 只");
+    const nd = await window.WB_LIVE.refresh(DATA, {
+      onProgress: (d, t, f) => {
+        LIVE.progress = { done: d, total: t, fail: f };
+        renderStatus();
+      },
+    });
+    /* A19：成功下限按池比例（max(5, 30%)），不再硬编码 5 只 —— 4 只成功即整轮作废会让
+       小池子几乎无法刷新。live.js 侧已把 minOk 写进 meta.fetch.minOk。 */
+    const minOk = (nd && nd.meta && nd.meta.fetch && nd.meta.fetch.minOk) ||
+      Math.max(5, Math.ceil((DATA.order || []).length * 0.3));
+    if (!nd || !nd.meta || (nd.meta.fetch.ok || 0) < minOk) throw new Error("可用数据太少");
     const keep = state.code;
     DATA = nd;
-    LIVE.kind = kind;
-    LIVE.source = kind === "snapshot" ? (nd.meta.snapshotSource || "腾讯快照") : "腾讯日线";
-    LIVE.at = bjHMS();
-    LIVE.atMs = Date.now();
-    LIVE.okN = kind === "snapshot"
-      ? ((nd.meta.snapshot || {}).ok || 0) : (nd.meta.fetch.ok || 0);
-    LIVE.totalN = DATA.order.length;
-    LIVE.durMs = performance.now() - t0;
-    LIVE.fails = 0;
-    LIVE.forceFull = false;
-    if (!DATA.items[keep]) state.code = defaultCode();
+    LIVE.at = nd.meta.generated_at;
     LIVE.updating = false;
-    if (kind === "kline") {
-      try {
-        localStorage.setItem(LIVE_KEY, JSON.stringify({ ts: Date.now(), data: nd }));
-        localStorage.setItem("workbench.live.ts", String(Date.now()));
-      } catch (e) { /* 存不下不影响本次使用 */ }
-      render();
-    } else {
-      renderLiveParts();                          // 快照轮不写 localStorage：60 秒一次太大
-    }
+    try {
+      localStorage.setItem(LIVE_KEY, JSON.stringify({ ts: Date.now(), data: nd }));
+      localStorage.setItem("workbench.live.ts", String(Date.now()));
+    } catch (e) { /* 存不下不影响本次使用 */ }
+    if (!DATA.items[keep]) state.code = defaultCode();
+    /* A4：数据版本已变（generated_at 更新）→ 旧 SVG 里的标记下标与新 marks 不再对应，
+       必须清掉 SVG_CACHE；同时 cacheKey 已含 generated_at（双重保险）。 */
+    if (typeof SVG_CACHE !== "undefined" && SVG_CACHE && SVG_CACHE.clear) SVG_CACHE.clear();
+    render();
   } catch (e) {
     LIVE.updating = false;
     LIVE.error = (e && e.message) || "网络不可用";
-    LIVE.fails++;
-    if (LIVE.fails >= 2) LIVE.forceFull = true;   // 快照连续失败就退回日线全量
-    freshnessChips();
     renderStatus();
   }
 }
-
-/* 打开页面立即拉一次，之后按盘中的 60 秒 / 收盘后的 300 秒自动拉 */
-function startLive() {
-  if (!window.WB_LIVE) return;
-  if (new URLSearchParams(location.search).get("live") === "0") return;
-  scheduleLive(150);
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      clearTimeout(LIVE_TIMER);
-      LIVE.nextMs = 0;
-      renderStatus();
-    } else if (!LIVE.updating) {
-      scheduleLive(200);
-    }
-  });
-  setInterval(() => { maybeReschedule(); updateCountdown(); }, 1000);
-}
-
 
 /* ---------- 标的切换 ---------- */
 function renderPicker() {
@@ -469,13 +399,18 @@ function renderToday() {
   }
   const d = it.decision, g = it.gate, s = it.signal;
   const act = activeSignal(it);
+  /* F-04：双闸门并列同屏 —— 当前闸门（决策依据）与信号时点闸门（信号有效性依据）必须同时可见；
+     两者结论不一致时显式标注，避免读者把「当前否决」误读成「当时就不成立」。 */
+  const dualGate = (act && act.gateAtSignal) ? act.gateAtSignal : null;
+  const dualGateDiff = !!(dualGate && g && (!!dualGate.veto) !== (!!g.veto));
   const band = d.band;
+  const mb = itemIsMultbuy(it);           /* C2：倍买档位不参与仓位分档（呈现层，band 计算不动） */
   const bandCls = band && band[1] - band[0] >= 4 ? "rng" : "";
   const bandLabel = band ? "建议仓位 · 单只" : "无需调仓 · 维持";
   const sigLine = act
     ? `周线${plainWord(act.word)}（${esc(act.word)}）· ${mmdd(act.barTime)} 收盘确认 · 强度 ${num(act.strength, 0)}`
     : (s ? `周线上次${plainWord(s.word)}（${esc(s.word)}）· ${mmdd(s.barTime)} · 已过 ${s.ageBars} 根（过期）`
-         : "周线：近 4 根没有收盘确认的买点/卖点");
+         : "周线：近 5 根没有收盘确认的买点/卖点（ttlBars=4）");
 
   $("#todayWrap").innerHTML = `
   <div class="hero">
@@ -483,32 +418,31 @@ function renderToday() {
       <span class="pill ${d.tone}">${esc(d.action)}</span>
       ${act ? tierChip(tierCount(it, act), act.side) : ""}
     </div>
-    <div class="hero-sig">${sigLine}</div>
+    <div class="hero-sig">${sigLine}${mb ? `<br><span class="gk">倍买档位：未验证 / 不可用（不参与仓位分档）</span>` : ""}</div>
     ${dualBlock(it, d, band)}
     <div class="hero-mid">
       <div>
-        <div class="big ${bandCls}">${esc(bandText(band))}${band ? "<em>仓</em>" : ""}</div>
+        <div class="big ${bandCls}">${esc(mb ? MULTBUY_BAND_TEXT : bandText(band))}${band && !mb ? "<em>仓</em>" : ""}</div>
         <div class="lbl">${bandLabel}</div>
       </div>
       <div class="hero-alt">
-        <b>${esc(g.dir)}</b>月线闸门 · MA${g.maN || 12} ${num(g.ma12, 3)}
+        <b>${esc(g.dir)}</b>月线闸门（当前）· ${g.maN ? `MA${g.maN} ${num(g.ma12, 3)}` : "闸门不可用（样本不足）"}
         ${g.slopePct == null ? "" : `<br>近 ${g.slopeBars || 3} 个月 ${g.slopePct > 0 ? "+" : ""}${num(g.slopePct, 1)}%`}
+        ${dualGate ? `<br><span class="gk">信号时点 ${esc(dualGate.date)}：${esc(dualGate.dir)}（${dualGate.veto ? "当时否决" : "当时放行"}）</span>` : ""}
+        ${dualGateDiff ? `<br><span class="gk">⚠ 双闸门不一致：${dualGate.veto ? "信号当时即被否决，当前环境已放行" : "信号当时放行，当前环境已转（当前闸门否决买点）"} —— 决策按当前闸门，信号有效性按信号时点闸门</span>` : ""}
       </div>
     </div>
     <div class="hero-note">
-      <b>${it.code} ${esc(it.name)}</b> · ${esc(humanize(d.reason))}
-      ${it.structure ? `<br>结构 · 主图${esc(plainWord(it.structure.word))} · 滞后 ${it.structure.lagWeeks} 周 · 不进执行清单` : ""}
+      ${esc(humanize(noMultbuyBand(it, d.reason)))}
+      ${it.structure ? `<br>结构 · 主图${esc(plainWord(it.structure.word))} · ${esc(it.structure.lagText || "滞后不可计算")} · 不进执行清单<span class="gk">（主图信号未进回测事件层，B-19 命中率口径受阻）</span>` : ""}
       <br>数据 · 行情 ${String((DATA.meta.bars || {}).weeklyLast || "").slice(5, 16).replace("T", " ")}
       （${agoText((DATA.meta.bars || {}).weeklyLast)}）· 周线确认 ${esc((DATA.meta.bars || {}).weeklyConfirmed || "—")}
-      ${it.live ? `<br>快照价 <b>${num(it.live.price, 3)}</b> · ${esc(String(it.live.date || "").slice(5))} ${esc(it.live.clock || "")}
-        ${esc(it.live.source)}${it.live.changePct == null ? "" : ` · ${it.live.changePct > 0 ? "+" : ""}${num(it.live.changePct, 2)}%`}
-        （只并入最后一根周线，不改历史）` : ""}
       ${it.dataStale ? ' · <span class="gk">本只沿用缓存</span>' : ""}
     </div>
   </div>
   ${alertBlock(it)}
   <div class="gatebar ${g.veto ? "veto" : (g.status === "insufficient" ? "veto" : "ok")}">
-    月线闸门 <b>${esc(g.dir)}</b> · MA${g.maN || 12} ${num(g.ma12, 3)}
+    月线闸门 <b>${esc(g.dir)}</b> · ${g.maN ? `MA${g.maN} ${num(g.ma12, 3)}` : "闸门不可用（样本不足）"}
     ${g.slopePct == null ? "" : ` · 近 ${g.slopeBars || 3} 个月 ${g.slopePct > 0 ? "+" : ""}${num(g.slopePct, 1)}%`}
     · 阈值 ±${num((DATA.meta.config.gate || {}).slope_eps, 1)}%
     → ${g.veto ? "否决周线买点" : "放行"}
@@ -535,8 +469,8 @@ function renderToday() {
         </div>` : ""}
       </div>
       ${state.tf === "W" ? `<div class="legend tlegend">
-        <span class="lg2">强度：<i class="sw b1"></i>1 项 → <i class="sw b2"></i>2 项 → <i class="sw b3"></i>三合 1（最强）</span>
-        <span class="lg2"><i class="gl"></i>光晕 = 三套同根全中</span>
+        <span class="lg2">强度（信号口径）：<i class="sw b1"></i>1 项 → <i class="sw b2"></i>2 项（副图一+副图二同根）</span>
+        <span class="lg2"><i class="gl"></i>光晕 = 副图一与副图二同根成立（主图结构票不计入档位）</span>
       </div>` : ""}
       <svg class="chart" id="chart" role="img" aria-label="K 线图" shape-rendering="geometricPrecision"></svg>
       <div class="cd" id="chartDetail" hidden></div>
@@ -551,7 +485,6 @@ function renderToday() {
   ${lanes(it)}
   ${marketCard()}
   ${freshDetails(it)}
-  ${apiCard()}
   ${sitesCard()}`;
 
   drawChart();
@@ -600,6 +533,7 @@ function sampleNote(it) {
 /* ---------- 一屏一件事：关键数字 / 依据 / 风险 / 行动 ---------- */
 function keyNumbers(it) {
   const m = it.metrics || {}, d = it.decision || {}, band = d.band;
+  const mb = itemIsMultbuy(it);   /* C2：倍买档位不参与仓位分档（呈现层） */
   const close = m.close, sell = m.railSell;
   const space = (close && sell) ? (sell / close - 1) * 100 : null;
   const bCls = d.tone === "buy" ? "up" : d.tone === "sell" ? "down" : "";
@@ -607,8 +541,8 @@ function keyNumbers(it) {
     <div class="sec-h"><h2>关键数字</h2><span>${m.barTime ? mmdd(m.barTime) + " 收盘" : "—"}</span></div>
     <div class="keys">
       <div class="k"><em>收盘价</em><b>${num(close, 3)}</b><span>周线确认</span></div>
-      <div class="k"><em>建议仓位</em><b class="${bCls}">${esc(bandText(band))}</b><span>单只上限</span></div>
-      <div class="k"><em>失效位</em><b>${num(sell, 3)}</b><span>跌破清仓</span></div>
+      <div class="k"><em>建议仓位</em><b class="${bCls}">${esc(mb ? MULTBUY_BAND_TEXT : bandText(band))}</b><span>${mb ? "倍买未验证" : "单只上限"}</span></div>
+      <div class="k"><em>参考失效位</em><b>${num(sell, 3)}</b><span>仅持仓者适用</span></div>
       <div class="k"><em>距卖出轨</em><b class="${space == null ? "" : space >= 0 ? "up" : "down"}">${space == null ? "—" : (space > 0 ? "+" : "") + num(space, 1) + "%"}</b><span>上方空间</span></div>
     </div>
   </div>`;
@@ -616,15 +550,17 @@ function keyNumbers(it) {
 
 function basisBlock(it) {
   const why = (it.decision || {}).why || [];
-  if (!why.length) return "";
   const top = why.slice(0, 3);
+  /* C1/W4：免责块固定在证据栏顶部（sec-h 之后、证据列表之前），且没有依据时也必须出现 ——
+     审计要求「用户读到的第一句话是『这些依据在历史上并不显著』」，不能因为无证据就整栏消失。 */
   return `<div class="sec">
     <div class="sec-h"><h2>依据与证据</h2><span>最多 3 条</span></div>
-    <div class="card lines">${top.map(w => `<div class="line">${esc(humanize(w))}</div>`).join("")}</div>
-    <details class="mini">
+    ${disclaimerBlock()}
+    ${top.length ? `<div class="card lines">${top.map(w => `<div class="line">${esc(humanize(noMultbuyBand(it, w)))}</div>`).join("")}</div>` : ""}
+    ${why.length ? `<details class="mini">
       <summary>全部 ${why.length} 条数值依据</summary>
-      <div class="dbody"><ul class="why">${why.map(w => `<li>${esc(humanize(w))}</li>`).join("")}</ul></div>
-    </details>
+      <div class="dbody"><ul class="why">${why.map(w => `<li>${esc(humanize(noMultbuyBand(it, w)))}</li>`).join("")}</ul></div>
+    </details>` : ""}
   </div>`;
 }
 
@@ -653,7 +589,12 @@ function riskBlock(it) {
 function actionBlock(it) {
   const d = it.decision || {}, m = it.metrics || {}, band = d.band;
   let steps;
-  if (d.tone === "buy") {
+  if (d.tone === "buy" && itemIsMultbuy(it)) {
+    /* C2：倍买档位未验证 / 不可用 → 不给该档位的仓位数值（不编造替代数字） */
+    steps = ["本周：周线信号成立；但倍买档位未验证 / 不可用，不参与仓位分档 —— 本页不给出该档位的仓位数值",
+      "周五 15:10 后点状态栏「更新」，确认周线仍成立",
+      "收盘跌破 " + num(m.railSell, 3) + " 清仓，不等下一根"];
+  } else if (d.tone === "buy") {
     steps = ["本周：分两笔建仓，首笔不超过 " + Math.ceil((band[1] || 8) / 2) + "%",
       "周五 15:10 后点状态栏「更新」，确认周线仍成立",
       "收盘跌破 " + num(m.railSell, 3) + " 清仓，不等下周"];
@@ -694,10 +635,10 @@ function lanes(it) {
   <div class="sec">
     <div class="sec-h"><h2>三套指标 · 周线</h2><span>各自出行，不合成总分</span></div>
     <div class="lane">
-      <div class="lane-h"><span class="dot"></span>主图 · 结构
+      <div class="lane-h"><span class="dot"></span>主图 · 结构（zlMain 含波动项，仅作结构参考；全部买卖判定与历史回测使用 zlSub1 信号口径）
         <span>XMA causal · 滞后 15/9 周</span>${badge(m1, "窗口内无")}</div>
       <div class="cells">
-        <div class="cell"><em>主力 Z</em><b>${num(mt.zlMain, 1)}</b><span>主图口径</span></div>
+        <div class="cell"><em>主力 Z（主图口径）</em><b>${num(mt.zlMain, 1)}</b><span>含波动项 · 仅结构参考</span></div>
         <div class="cell"><em>买入轨</em><b>${num(mt.railBuy, 3)}</b><span>XMA32×0.90</span></div>
         <div class="cell"><em>卖出轨</em><b>${num(mt.railSell, 3)}</b><span>XMA20×1.08</span></div>
       </div>
@@ -706,7 +647,7 @@ function lanes(it) {
       <div class="lane-h"><span class="dot ci"></span>副图一 · 档位
         <span>买 ≤${cfgS1.buy}/${cfgS1.buy2}，卖 ≥${cfgS1.sell}/${cfgS1.sell2}</span>${badge(m2, "窗口内无")}</div>
       <div class="cells">
-        <div class="cell"><em>主力线 zl</em><b>${num(mt.zlSub1, 1)}</b><span>EMA9 双层</span></div>
+        <div class="cell"><em>主力线 zl（信号口径）</em><b>${num(mt.zlSub1, 1)}</b><span>EMA9 双层 · 判定与回测用</span></div>
         <div class="cell"><em>定买线</em><b>${cfgS1.buy}</b><span>买2 ${cfgS1.buy2}</span></div>
         <div class="cell"><em>定卖线</em><b>${cfgS1.sell}</b><span>卖2 ${cfgS1.sell2}</span></div>
       </div>
@@ -718,7 +659,7 @@ function lanes(it) {
         <div class="cell"><em>买强度</em><b>${num(mt.bs, 1)}</b><span>阈值 &gt;${cfgS2.strength_thr}</span></div>
         <div class="cell"><em>卖强度</em><b>${num(mt.ss, 1)}</b><span>阈值 &gt;${cfgS2.strength_thr}</span></div>
         <div class="cell"><em>RSI6</em><b>${num(mt.rsi6, 1)}</b><span>&lt;${cfgS2.rsi_lt}</span></div>
-        <div class="cell"><em>POS250</em><b>${num(mt.pos250, 2)}</b><span>实际 ≤${cfgS2.pos_deep}</span></div>
+        <div class="cell"><em>POS250</em><b>${num(mt.pos250, 2)}</b><span>实际 ≤${Math.min(cfgS2.pos_low, cfgS2.pos_deep)}</span></div>
       </div>
     </div>
   </div>`;
@@ -753,36 +694,9 @@ function marketCard() {
     <div class="mkt">
       ${posBlock}
       ${cells ? `<div class="mk-grid">${cells}</div>` : ""}
-      <p class="mkt-note">口径：1 成 = 1 个百分点（signal_spec §0），进度条按同一数值画，不另做换算。
+      <p class="mkt-note"><b>倍买档位不参与仓位分档</b>：倍买来自 backup 旁路，样本不足且绕过 RSI6/POS 买侧过滤（3/3 违例），在证据补足前不给它任何仓位含义，避免把 8–12% 读成「更可靠的信号」。<br>口径：1 成 = 1 个百分点（signal_spec §0），进度条按同一数值画，不另做换算。
         ${esc(macroMeta)}。<br>新鲜度：参考数据 &gt;${th.warnDays} 天标黄、&gt;${th.errorDays} 天标红；
         仓位理由只读来源，本页不重算仓位、不改方向。</p>
-    </div>
-  </div>`;
-}
-
-/* 实时数据接口：地址、是否浏览器直连、实测 ACAO 头都写清楚 */
-let CORS_RESULT = "";
-const CORS_DEFAULT = "实测时间 2026-12-18 09:01（北京时间）：腾讯两条响应带 " +
-  "access-control-allow-origin: *，可直连；新浪没有该头，浏览器直连会被拦，" +
-  "只在腾讯失败时尝试，失败会如实标红、不假装成功。";
-function apiCard() {
-  const src = LIVE.source || (INLINE ? "内联快照" : "静态快照");
-  const last = LIVE.at ? `${LIVE.at}（${src}）` : "尚未拉取";
-  return `<div class="sec">
-    <div class="sec-h"><h2>实时数据接口</h2><span>浏览器直连，无中间服务器</span></div>
-    <div class="api">
-      <p class="api-n" style="margin:0 0 6px">打开页面立即拉一次，之后每 ${liveEvery()} 秒自动拉取（${phaseText()}）。
-        最近一次 ${esc(last)}。下面地址都是浏览器直接 fetch，不经过任何中转服务器。</p>
-      ${LIVE_API.map(([k, u, note, acao, ok]) => `<div class="api-row">
-        <div class="api-k"><span>${esc(k)}</span>
-          <em class="${ok ? "api-ok" : "api-no"}">${ok ? "可跨域直连" : "浏览器会被拦"}</em></div>
-        <a class="api-u" href="${u}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>
-        <div class="api-n">实测响应头 <code>${esc(acao)}</code> · ${esc(note)}</div>
-      </div>`).join("")}
-      <div class="api-row">
-        <button class="btn ghost" id="corsBtn">复测直连（真实发一次请求）</button>
-        <div class="api-n" id="corsOut">${esc(CORS_RESULT || CORS_DEFAULT)}</div>
-      </div>
     </div>
   </div>`;
 }
@@ -800,8 +714,7 @@ function sitesCard() {
       ${sites.map(([t, u, d]) => `<a class="site" href="${u}" target="_blank" rel="noopener">
         <b>${esc(t)}</b><span>${esc(d)}</span></a>`).join("")}
     </div>
-    <p class="mkt-note">入口只是链接，点击才联网；本页自身的网络请求只发往上面三个行情接口，
-      断网时入口打不开，行情数据仍保留上一份并标红。</p>
+    <p class="mkt-note">入口只是链接，本文件自身不发起任何网络请求；断网时这些入口打不开，本页照常可读。</p>
   </div>`;
 }
 
@@ -819,23 +732,20 @@ function freshDetails(it) {
       ${rows.map(([k, v, a]) => `<div class="frow"><i class="${ageHours(v) > (m.config.freshness.warn_hours || 96) ? "w" : ""}"></i>
         <b>${k}</b><span>${esc(String(v || "—").replace("T", " ").slice(0, 16))}</span><u>${a}</u></div>`).join("")}
       <div class="frow"><i></i><b>数据源</b><span>${esc(m.sourceLabel)} · ${esc(m.source)}</span><u>周线/月线</u></div>
-      <div class="frow"><i class="${LIVE.error ? "r" : ""}"></i><b>实时拉取</b>
-        <span>${LIVE.at ? `最近 ${esc(LIVE.at)} 成功 · ${esc(LIVE.source || "—")} · ${LIVE.okN}/${LIVE.totalN} 只` : "尚未拉取"}
-          ${LIVE.error ? `；上次失败：${esc(LIVE.error)}` : ""}</span>
-        <u>每 ${liveEvery()} 秒</u></div>
       <div class="frow"><i></i><b>标的池</b><span>${esc(String(m.universe.path).split("/").pop())} · ${m.universe.count} 只</span><u>配置</u></div>
       <div class="frow"><i class="${it.dataStale ? "r" : ""}"></i><b>取数</b>
         <span>成功 ${m.fetch.ok} 只${it.dataStale ? "；本只沿用缓存" : ""}</span>
         <u>${it.dataStale ? "已标红" : "正常"}</u></div>
+      ${(m.fetch || {}).parity ? `<div class="frow"><i></i><b>重算对拍</b>
+        <span>${m.fetch.parity.n} 只：bs 差一个维度（≈16.67）${m.fetch.parity.bsDiffOneDim} 只 · zl/rsi6/pos 超阈值 ${m.fetch.parity.hardDiff} 只</span>
+        <u>强度可能与回测差一个信号</u></div>` : ""}
       ${it.sample ? `<div class="frow"><i class="${it.sample.short ? "w" : ""}"></i><b>样本</b>
         <span>周线 ${it.sample.bars} 根（确认 ${it.sample.confirmed}）· 标准 ${it.sample.standard} 根起
           ${it.sample.short ? "；POS250 用上市以来分位、月线不足时缩短 MA 与斜率" : ""}</span>
         <u>${it.sample.short ? "仅供参照" : "充足"}</u></div>` : ""}
       <p class="foot-note" style="margin:8px 0 0">
-        周线出买卖点、信号 4 根内有效；月线 MA12 向下时周线买点降为观察；
-        主图 XMA 有未来函数，用 causal 版且只做结构。<br>
-        实时自动拉取只把最新价并进最后一根周线再重算：收盘确认口径、盘中未收盘黄标、月线闸门、
-        清单排序、台账都不变；最后一根未收盘时信号仍按“未确认”处理。<br>
+        周线出买卖点、信号 5 根内有效（ttlBars=4，即超过 4 根未再确认即过期）；月线 MA12 向下时周线买点降为观察；
+        主图 XMA 有未来函数，用 causal 版且只做结构。页面含浏览器内联网重算（盘中口径），该口径未经回测验证。<br>
         新鲜度阈值（与代码同源）：行情/信号 &gt;${m.config.freshness.warn_hours} 小时黄、&gt;${m.config.freshness.error_hours} 小时红；
         参考数据 &gt;${m.config.freshness.ref_warn_days} 天黄、&gt;${m.config.freshness.ref_error_days} 天红。
       </p>
@@ -859,7 +769,7 @@ function showMark(i, side) {
     ${sets.map(x => `<div class="cd-row"><i class="${x.set === "main" ? "sq" : x.set === "sub1" ? "ci" : "tr"}"></i>
       <b>${esc(SET_NAME[x.set])}</b><span>${plainWord(x.word)}（${esc(x.word)}）· 强度 ${num(x.strength, 0)}</span></div>`).join("")}
     <div class="cd-n">${n === 3
-      ? "三套指标在同一根周线上同时成立 → 最高一档（三合 1），图上这组标记带光晕。"
+      ? "副图一与副图二（两套信号口径）在同一根周线上同时成立 → 最高一档，图上这组标记带光晕。主图结构票不计入档位。"
       : n === 2 ? "两套指标同根成立 → 中间一档。"
       : "只有 1 套指标成立 → 最浅一档。"}</div>`;
   el.hidden = false;
@@ -884,29 +794,6 @@ function bindTodayEvents() {
     if (!g) return;
     showMark(+g.dataset.i, g.dataset.side);
   };
-  const cors = $("#corsBtn");
-  if (cors) cors.onclick = probeCors;
-}
-
-async function probeCors() {
-  const out = $("#corsOut");
-  CORS_RESULT = "复测中：正在真实请求三个接口…";
-  if (out) out.textContent = CORS_RESULT;
-  const rows = [];
-  for (const [k, u] of LIVE_API) {
-    let msg, ok = false;
-    try {
-      const res = await fetch(u, { cache: "no-store" });
-      ok = res.ok;
-      msg = "HTTP " + res.status;
-    } catch (e) {
-      msg = (e && e.message) || "请求被拦";
-    }
-    rows.push(`${k}：${ok ? "可直连（" + msg + "）" : "失败（" + msg + "，跨域或网络）"}`);
-  }
-  CORS_RESULT = `${bjHMS()} 实测 · ${rows.join("；")}`;
-  const now = $("#corsOut");
-  if (now) now.textContent = CORS_RESULT;
 }
 
 /* ---------- 画图 ---------- */
@@ -931,8 +818,10 @@ function drawChart() {
   const showN = Math.min(n, Math.max(40, Math.floor(plotW / 4.4)));
   const from = n - showN;
   const rangeText = `${(bars.t[from] || "").slice(0, 7)} – ${(bars.t[n - 1] || "").slice(0, 7)}`;
+  // A4：缓存键必须含数据版本 —— 否则 refresh 后命中旧 SVG（图与标记对不上）
   const cacheKey = [state.code, state.tf, state.show.main ? 1 : 0,
-    state.show.sub1 ? 1 : 0, state.show.sub2 ? 1 : 0, Math.round(W)].join("|");
+    state.show.sub1 ? 1 : 0, state.show.sub2 ? 1 : 0, Math.round(W),
+    String((DATA.meta || {}).generated_at || "")].join("|");
   if (SVG_CACHE.has(cacheKey)) {
     svg.innerHTML = SVG_CACHE.get(cacheKey);
     $("#chartRange").textContent = rangeText;
@@ -1025,7 +914,7 @@ function drawChart() {
     const latestGroup = list.length ? list[list.length - 1] : null;
     list.forEach(g => {
       const buy = g.side === "buy";
-      const level = Math.min(3, g.sets.length);
+      const level = Math.min(2, g.sets.filter(x => SIGNAL_SETS.indexOf(x.set) >= 0).length);
       const col = PAL[buy ? "buy" : "sell"][level - 1];
       const cx = x(g.i);
       const anchor = buy ? y(bars.l[g.i]) + 3 : y(bars.h[g.i]) - 3;
@@ -1061,8 +950,8 @@ function drawChart() {
         prev = yy;
       });
       const top = Math.min(...ys), bot = Math.max(...ys);
-      // 三合一：整组垫一层同色光晕 + 边框加粗，明确“这三条是同一根、最高一档”
-      const glow = level === 3
+      // 两套信号口径同根：整组垫一层同色光晕 + 边框加粗（主图结构票不参与档位计数）
+      const glow = level === 2
         ? `<ellipse cx="${cx.toFixed(1)}" cy="${((top + bot) / 2).toFixed(1)}"
             rx="${(6.4 + sc * 1.6).toFixed(1)}" ry="${((bot - top) / 2 + 4.4 + sc).toFixed(1)}"
             fill="${col}" opacity="0.2"/>`
@@ -1073,7 +962,7 @@ function drawChart() {
         ${glow}${body}</g>`;
       if (g === latestGroup) {
         const right = cx > W - 34;
-        const word = level === 3 ? "三合 1" : (level === 2 ? `${plainWord(g.sets[0].word)}×2` : plainWord(g.sets[0].word));
+        const word = level >= 2 ? `${plainWord(g.sets[0].word)}×2` : plainWord(g.sets[0].word);
         out += `<text x="${(right ? cx - 7 : cx + 7).toFixed(1)}" y="${(top + (buy ? 3 : -4)).toFixed(1)}"
           text-anchor="${right ? "end" : "start"}" font-size="8" font-weight="800" fill="${col}">${esc(word)}</text>`;
       }
@@ -1176,46 +1065,51 @@ function renderList() {
   const sorts = `<div class="sorts"><span class="sl">排序</span>${SORTS.map(([k, t]) =>
     `<button class="st ${state.sort === k ? "on" : ""}" data-sort="${k}">${t}</button>`).join("")}</div>`;
   const rule = state.sort === "str"
-    ? "先按强度从重到轻（三合 1 → 2 项 → 1 项，同档再看强度数值），再按代码。"
+    ? "先按强度从重到轻（2 项 → 1 项，同档再看强度数值），再按代码。"
     : state.sort === "dist"
       ? `按 zl 距最近阈值（${c1.buy2} / ${c1.buy} / ${c1.sell} / ${c1.sell2}）的远近，最近的在前；没有 zl 数据的排最后。`
       : "先按可执行度（建仓 → 观察 → 减仓 → 无新信号 → 数据不足 / 数据过期），同档再按强度从重到轻，最后按代码。";
   const hint = `<div class="lhint">
     <div class="lh-row"><b>排序</b>：${rule}</div>
     <div class="lh-row"><b>强度</b>：颜色越深＝同一根周线上同时成立的指标越多：
-      <i class="sw b1"></i>1 项 → <i class="sw b2"></i>2 项 → <i class="sw b3"></i>三合 1（最强）</div>
+      <i class="sw b1"></i>1 项 → <i class="sw b2"></i>2 项（信号口径，副图一+副图二同根）</div>
     <div class="lh-row"><b>月线</b>↑ 放行买点 · ↓ 否决买点 · → 走平不否决（阈值 ±${eps}%）。
       月线只做方向闸门，不出买卖点。</div>
   </div>`;
-  const feedT = LIVE.at
-    ? String(LIVE.at).slice(0, 5)
-    : String((DATA.meta.bars || {}).weeklyLast || "").slice(11, 16);
+  const feedT = String((LIVE.at || (DATA.meta.bars || {}).weeklyLast || "")).slice(11, 16);
   const hol = isHoliday();
   const feed = `<div class="lfeed${hol ? "" : isIntra() ? " intra" : ""}">
     <b>${hol ? "休市口径" : isIntra() ? "盘中口径" : "收盘口径"}</b>
     <span>取自 ${esc(feedT || "—")}${hol ? " · 上一交易日收盘" : isIntra() ? " · 本周 K 线未收盘" : " · 周线已确认"}</span>
-    <button class="lrbtn" id="lrefresh">${LIVE.updating ? "拉取中" : "刷新"}</button>
+    <button class="lrbtn" id="lrefresh">${LIVE.updating ? "更新中" : "刷新"}</button>
   </div>`;
-  $("#listWrap").innerHTML = sorts + feed + viewLine + hint + (rows.length ? rows.map(it => {
+  /* C1：列表页也要以免责块开场 —— 否则用户先看到一屏「建仓/观察」，再看到证据栏免责就晚了 */
+  $("#listWrap").innerHTML = disclaimerBlock() + sorts + feed + viewLine + hint + (rows.length ? rows.map(it => {
     const ok = it.status === "ok";
     const s = it.signal, act = activeSignal(it), d = it.decision, g = it.gate || {};
     const tier = act ? tierCount(it, act) : 0;
-    const tone = !ok ? "none" : act ? (g.veto && act.side === "buy" ? "watch" : act.side) : "none";
+    /* A5+A2：行色同样取 ddTone（与 action/band 同一来源）；「观察」由决策自身 tone 决定，
+       不再用当前月线闸门把历史买点改成 watch（历史信号的闸门状态见信号级闸门字段）。 */
+    const tone = !ok ? "none" : act ? (ddTone === "watch" ? "watch" : act.side) : "none";
     // 过期信号不再打「过期」标：行内“无新信号 · 上次卖出 …”已说明，顶部也留了「过期」筛选
     const tent = tentOf(it);
     const tWord = tent ? (tent.side === "buy" ? "买" : "卖") : "";
     const tTag = tent ? `<i class="tag intra" title="${esc(tent.note || "")}">盘中·未确认 ${tWord}</i>` : "";
     const wTag = act
-      ? `<i class="tag ${tone}"><span class="tfw">周线</span>${esc(plainWord(act.word))}</i>${tTag}`
+      ? `<i class="tag ${tone}"><span class="tfw">周线</span>${esc(plainWord(act.word))}</i>${isMultbuyWord(act.word) ? '<i class="tag watch" title="倍买档位未验证 / 不可用，不参与仓位分档">倍买未验证</i>' : ""}${tTag}`
       : (tent ? tTag : (s ? "" : `<i class="tag none"><span class="tfw">周线</span>无</i>`));
-    const dd = liveDec(it) || d;                 // 盘中：按实时口径给仓位
+    /* A5：行内「颜色 / action / band」必须取同一来源 —— 否则会出现「绿色建仓标签 + 减仓 0–2%」
+       这种自相矛盾的行。统一用 dd（实时口径优先，无实时则收盘口径）。 */
+    const dd = liveDec(it) || d;
+    const ddTone = dd && dd.tone ? dd.tone : (dd && dd.action === "建仓" ? "buy" :
+      dd && dd.action === "观察" ? "watch" : dd && dd.action === "减仓" ? "sell" : "hold");
     const band = ok ? bandText(dd.band) : "—";
     const rd = remainDays();
     const dayTxt = isIntra() && ok
       ? ` · <span class="dayw ${rd >= 3 ? "strong" : rd === 2 ? "mid" : "weak"}">本周还剩 ${rd} 个交易日</span>`
       : "";
-    const posCls = !ok ? "hold" : d.tone === "sell" ? "sell" : d.tone === "watch" ? "warn" : d.tone === "buy" ? "" : "hold";
-    const actCls = !ok ? "hold" : d.tone === "sell" ? "sell" : d.tone === "watch" ? "warn" : d.tone === "buy" ? "buy" : "hold";
+    const posCls = !ok ? "hold" : ddTone === "sell" ? "sell" : ddTone === "watch" ? "warn" : ddTone === "buy" ? "" : "hold";
+    const actCls = !ok ? "hold" : ddTone === "sell" ? "sell" : ddTone === "watch" ? "warn" : ddTone === "buy" ? "buy" : "hold";
     const arrow = g.dir === "向下" ? "↓" : g.dir === "向上" ? "↑" : "→";
     const gateTip = g.dir === "向下" ? "月线闸门向下：否决周线买点"
       : g.dir === "向上" ? "月线闸门向上：放行周线买点" : "月线走平：不否决买点";
@@ -1269,7 +1163,9 @@ function todayISO() { return bjDate(); }
 function monthPrefix() { return todayISO().slice(0, 7); }
 
 function renderRecords() {
-  const list = loadLedger().slice().sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id));
+  // A13：排序比较器两侧各用各自的 id（原来一边拿 b.id 比 a.id，混合了两行的键）
+  const list = loadLedger().slice().sort((a, b) =>
+    (String(b.date) + String(b.id)).localeCompare(String(a.date) + String(a.id)));
   const buys = list.filter(r => r.action === "buy").length;
   const sells = list.filter(r => r.action === "sell").length;
   const codes = new Set(list.map(r => r.code)).size;
@@ -1340,7 +1236,8 @@ function fifoStats(list) {
       if (!q || !(r.price > 0)) { noQty++; return; }
       const mon = monOf(r.date);
       if (r.action === "buy") {
-        (lots[r.code] = lots[r.code] || []).push({ q, price: Number(r.price), sig: !!r.signal });
+        // A14：只有用户勾选「本笔按信号做」且方向一致的记录才计入「按信号做」盈亏
+        (lots[r.code] = lots[r.code] || []).push({ q, price: Number(r.price), sig: !!(r.follow && r.signal) });
         return;
       }
       let need = q, matched = 0;
@@ -1369,8 +1266,8 @@ function renderReview(list) {
   const curRecs = list.filter(r => monOf(r.date) === cur);
   const followed = curSigs.filter(s => isFollowed(s, curRecs)).length;
   const missed = curSigs.filter(s => !isFollowed(s, curRecs));
-  const followedRecs = curRecs.filter(r => r.signal).length;
-  const selfRecs = curRecs.filter(r => !r.signal).length;
+  const followedRecs = curRecs.filter(r => r.follow && r.signal).length;
+  const selfRecs = curRecs.filter(r => !(r.follow && r.signal)).length;
   const dev = list.filter(r => r.dev).length;
   const pm = pnl.byMonth[cur] || { sig: 0, self: 0, closes: 0 };
   const nBuySig = curSigs.filter(s => s.side === "buy").length;
@@ -1415,7 +1312,8 @@ function renderReview(list) {
     ${totalPnl ? `<p class="rv-n">台账累计已实现 ${money(totalPnl)}
       ${pnl.unmatched ? ` · ${pnl.unmatched} 笔卖出多于买入（未配平）` : ""}
       ${pnl.noQty ? ` · ${pnl.noQty} 笔没填数量不计盈亏` : ""}</p>` : ""}
-    <p class="rv-n">信号口径：副图一/副图二的周线信号（主图结构不算，最近约两年）；「没执行」含你主动放弃的和被月线闸门挡下的。</p>`;
+    <p class="rv-n">信号口径：副图一/副图二的周线信号（主图结构不算，最近约两年）；「没执行」含你主动放弃的和被月线闸门挡下的。
+      「按信号做」的盈亏只统计你在记账时勾选了「本笔按信号做」、且买卖方向与该信号一致的记录。</p>`;
 }
 
 /* 优先走系统分享（可直接发微信/邮件），不支持则下载并提示去哪找 */
@@ -1437,6 +1335,19 @@ async function sendFile(blob, name, label) {
   alert(`已下载 ${name}\n在手机的「文件 / 下载」里，用微信或邮件发出去即可。`);
 }
 
+/* A14：「按信号做」由用户勾选决定，不再由系统按最新信号自动绑定；
+   且绑定时必须方向一致（买↔买、卖↔卖），否则记为自己加的。 */
+function ensureFollowBox() {
+  if ($("#f-follow")) return;
+  const form = $("#form");
+  if (!form) return;
+  const wrap = document.createElement("div");
+  wrap.className = "frow2";
+  const lab = document.createElement("label");
+  lab.innerHTML = '<input type="checkbox" id="f-follow"> 本笔按信号做（复盘计入「按信号做」盈亏）';
+  wrap.appendChild(lab);
+  form.appendChild(wrap);
+}
 function fillForm() {
   const sel = $("#f-code");
   sel.innerHTML = (DATA ? DATA.order : []).map(c =>
@@ -1446,6 +1357,7 @@ function fillForm() {
 }
 
 function bindRecords() {
+  ensureFollowBox();
   $("#addbtn").onclick = () => {
     fillForm();
     const f = $("#form");
@@ -1467,7 +1379,9 @@ function bindRecords() {
       id: String(Date.now()), date, code, name: (it && it.name) || "",
       action, price, shares: qty, amount: Math.round(price * qty),
       note, dev: $("#f-dev").value === "1",
-      signal: sig && !sig.expired
+      follow: !!(($("#f-follow") || {}).checked),
+      // A14：只有用户勾选且方向一致才关联信号；否则按「自己加的」记账
+      signal: (($("#f-follow") || {}).checked) && sig && !sig.expired && sig.side === action
         ? { word: sig.word, side: sig.side, barTime: sig.barTime, indicator: sig.indicator,
             tier: tierCount(it, sig) }
         : null,
@@ -1613,7 +1527,13 @@ function setTab(tab) {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
   if (DATA) {
     headerMeta();
-    if (tab === "list") { renderFilters(); renderList(); }
+    if (tab === "list") {
+      renderFilters(); renderList();
+      if (isIntra() && !LIVE.updating && window.WB_LIVE) {
+        const age = Date.now() - (parseTime(LIVE.at) || 0);
+        if (!LIVE.at || age > 10 * 60000) setTimeout(refreshLive, 200);
+      }
+    }
     if (tab === "records") renderRecords();
   }
   history.replaceState(null, "", tab === "today" ? "#today" : "#" + tab);
@@ -1623,10 +1543,6 @@ function setTab(tab) {
 function render() {
   if (!DATA) {
     $("#todayWrap").innerHTML = `<div class="empty">${esc(FATAL || "加载中…")}</div>`;
-    const sl = $("#statusline");
-    if (sl && FATAL) sl.innerHTML = `<div class="sl1"><span class="dot"></span>
-      <b>实时自动拉取 · 数据没加载成功</b><span class="rt">刷新重试</span></div>
-      <div class="sl2"><span>${esc(FATAL)}</span></div>`;
     return;
   }
   if (!state.code || !DATA.items[state.code]) state.code = defaultCode();
@@ -1672,7 +1588,7 @@ function bind() {
       renderList();
       return;
     }
-    if (e.target.closest("#lrefresh")) { pullLive(); return; }
+    if (e.target.closest("#lrefresh")) { refreshLive(); return; }
     const b = e.target.closest(".lrow");
     if (!b) return;
     state.code = b.dataset.code;
@@ -1682,7 +1598,7 @@ function bind() {
   });
   bindRecords();
   $("#statusline").addEventListener("click", e => {
-    if (e.target.closest("#liveBtn")) { e.preventDefault(); pullLive(); }
+    if (e.target.closest("#liveBtn")) { e.preventDefault(); refreshLive(); }
   });
   let rt = null;
   window.addEventListener("resize", () => {
@@ -1693,18 +1609,11 @@ function bind() {
     }, 120);
   });
   window.addEventListener("offline", () => {
-    LIVE.error = "浏览器报告离线（navigator.onLine=false）";
-    LIVE.nextMs = 0;
-    if (!INLINE && DATA) { OFFLINE = true; }
-    freshnessChips();
-    renderStatus();
+    if (!INLINE && DATA) { OFFLINE = true; render(); }
   });
   window.addEventListener("online", () => {
-    LIVE.error = "";
-    freshnessChips();
-    renderStatus();
-    if (!INLINE) { loadData().then(() => { render(); scheduleLive(200); }); return; }
-    scheduleLive(200);
+    if (!INLINE) { loadData().then(render); return; }
+    refreshLive();
   });
   setInterval(() => { if (DATA) { freshnessChips(); renderStatus(); headerMeta(); } }, 60000);
 }
@@ -1720,12 +1629,22 @@ function applyHash() {
   if (q.get("tf") === "M") state.tf = "M";
 }
 
+function maybeAutoRefresh() {
+  if (!window.WB_LIVE || navigator.onLine === false) return;
+  if (new URLSearchParams(location.search).get("live") === "0") return;
+  let last = 0;
+  try { last = +(localStorage.getItem("workbench.live.ts") || 0); } catch (e) { last = 0; }
+  const liveFresh = LIVE.at && (Date.now() - (parseTime(LIVE.at) || 0) < 30 * 60000);
+  if (liveFresh || Date.now() - last < 30 * 60000) return;
+  setTimeout(() => { refreshLive(); }, 1200);
+}
+
 async function boot() {
   bind();
   await loadData();
   applyHash();
   render();
-  startLive();
+  maybeAutoRefresh();
   if (!INLINE && "serviceWorker" in navigator && location.protocol.startsWith("http")) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
