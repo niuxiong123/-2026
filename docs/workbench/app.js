@@ -1688,10 +1688,13 @@ function bind() {
     LIVE.error = "浏览器报告离线（navigator.onLine=false）";
     LIVE.nextMs = 0;
     if (!INLINE && DATA) { OFFLINE = true; }
+    freshnessChips();
     renderStatus();
   });
   window.addEventListener("online", () => {
     LIVE.error = "";
+    freshnessChips();
+    renderStatus();
     if (!INLINE) { loadData().then(() => { render(); scheduleLive(200); }); return; }
     scheduleLive(200);
   });
