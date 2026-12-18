@@ -26,13 +26,13 @@
     <div class="hd-r"><b id="todayText">—</b><span id="phaseText">—</span></div>
   </div>
   <div class="fresh" id="fresh"></div>
-  <div class="statusline" id="statusline"></div>
+  <div class="statusline ok" id="statusline"><div class="sl1"><span class="dot"></span><b>实时自动拉取 · 正在加载数据</b><span class="rt">连接中…</span></div></div>
 </header>
 <div class="modebar" id="modebar" hidden></div>
 
 <section class="page on" id="p-today">
   <div class="picker" id="picker"></div>
-  <div class="wrap" id="todayWrap"></div>
+  <div class="wrap" id="todayWrap"><div class="empty">正在加载数据…</div></div>
   <p class="foot-note">
     <b>实时自动拉取</b>：打开页面立即拉一次，之后盘中每 60 秒、收盘后每 300 秒自动拉取；
     浏览器直连腾讯行情接口（无中间服务器），失败保留上一份并标红，不写“已连接”。

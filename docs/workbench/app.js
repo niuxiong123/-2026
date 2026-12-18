@@ -188,7 +188,9 @@ function freshnessChips() {
   const warnH = (m.config.freshness || {}).warn_hours || 96;
   const errH = (m.config.freshness || {}).error_hours || 336;
   const chips = [];
-  chips.push(`<span class="f ${LIVE.error ? "stale" : "live"}"><i></i>实时自动拉取 · 每 ${liveEvery()} 秒</span>`);
+  if (window.WB_LIVE) {
+    chips.push(`<span class="f ${LIVE.error ? "stale" : "live"}"><i></i>实时自动拉取 · 每 ${liveEvery()} 秒</span>`);
+  }
   if (LIVE.error) {
     chips.push(`<span class="f stale"><i></i>拉取失败 · 显示 ${esc(LIVE.at || "内联")} 的数据</span>`);
   }
@@ -268,6 +270,8 @@ function renderStatus() {
   let line2;
   if (LIVE.updating) {
     line2 = `正在拉取${LIVE.kind || "行情"} ${LIVE.progress.done}/${LIVE.progress.total} · 失败 ${LIVE.progress.fail} 只`;
+  } else if (!window.WB_LIVE) {
+    line2 = "行情脚本没加载成功 · 本次不自动拉取，刷新或联网后重试";
   } else if (LIVE.error) {
     line2 = `拉取失败：${LIVE.error} · ${LIVE.at
       ? `保留 ${LIVE.at} 的上一份（${src}）`
@@ -284,7 +288,7 @@ function renderStatus() {
   el.className = "statusline " + level;
   el.innerHTML = `
     <div class="sl1"><span class="dot"></span>
-      <b>实时自动拉取 · 每 ${every} 秒（${phaseText()}）</b>
+      <b>${window.WB_LIVE ? `实时自动拉取 · 每 ${every} 秒（${phaseText()}）` : "自动拉取未启用"}</b>
       <span class="rt" id="liveNext">—</span>
       ${btn}</div>
     <div class="sl2"><span>${esc(line2)}</span></div>`;
@@ -1619,6 +1623,10 @@ function setTab(tab) {
 function render() {
   if (!DATA) {
     $("#todayWrap").innerHTML = `<div class="empty">${esc(FATAL || "加载中…")}</div>`;
+    const sl = $("#statusline");
+    if (sl && FATAL) sl.innerHTML = `<div class="sl1"><span class="dot"></span>
+      <b>实时自动拉取 · 数据没加载成功</b><span class="rt">刷新重试</span></div>
+      <div class="sl2"><span>${esc(FATAL)}</span></div>`;
     return;
   }
   if (!state.code || !DATA.items[state.code]) state.code = defaultCode();
