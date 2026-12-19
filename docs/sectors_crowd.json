@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-18",
+  "as_of": "2026-12-19",
   "source": "real",
   "M_t": 49.2,
   "generated_by": "sector_rollup.py",
@@ -17,17 +17,17 @@
       "p": 95.2,
       "regime": "high"
     },
-    "tech": {
-      "C": 47.5,
-      "signal": "watch",
-      "p": 57.1,
-      "regime": "neutral"
-    },
     "baijiu": {
       "C": 80.5,
       "signal": "sell",
       "p": 100.0,
       "regime": "high"
+    },
+    "tech": {
+      "C": 47.5,
+      "signal": "watch",
+      "p": 57.1,
+      "regime": "neutral"
     },
     "hstech": {
       "C": 55.2,
@@ -62,7 +62,7 @@
     "dividend": {
       "C": 53.6,
       "signal": "sell",
-      "p": 71.4,
+      "p": 66.7,
       "regime": "neutral"
     },
     "med_etf": {
