@@ -24,16 +24,16 @@
     "p": 28.8
   },
   {
-    "code": "159928",
-    "name": "主要消费ETF",
+    "code": "512690",
+    "name": "酒ETF",
     "C": 81.5,
     "signal": "sell",
     "regime": "high",
     "p": 100.0
   },
   {
-    "code": "512690",
-    "name": "酒ETF",
+    "code": "159928",
+    "name": "主要消费ETF",
     "C": 81.5,
     "signal": "sell",
     "regime": "high",
@@ -46,6 +46,14 @@
     "signal": "watch",
     "regime": "neutral",
     "p": 25.4
+  },
+  {
+    "code": "513180",
+    "name": "恒生科技ETF",
+    "C": 49.4,
+    "signal": "watch",
+    "regime": "neutral",
+    "p": 74.6
   },
   {
     "code": "588000",
@@ -64,20 +72,12 @@
     "p": 49.2
   },
   {
-    "code": "513180",
+    "code": "159740",
     "name": "恒生科技ETF",
-    "C": 49.4,
+    "C": 50.1,
     "signal": "watch",
     "regime": "neutral",
-    "p": 74.6
-  },
-  {
-    "code": "513130",
-    "name": "恒生科技ETF",
-    "C": 51.0,
-    "signal": "sell",
-    "regime": "neutral",
-    "p": 83.1
+    "p": 79.7
   },
   {
     "code": "513330",
@@ -88,20 +88,12 @@
     "p": 96.6
   },
   {
-    "code": "159740",
+    "code": "513130",
     "name": "恒生科技ETF",
-    "C": 50.1,
-    "signal": "watch",
+    "C": 51.0,
+    "signal": "sell",
     "regime": "neutral",
-    "p": 79.7
-  },
-  {
-    "code": "512100",
-    "name": "中证1000ETF",
-    "C": 31.7,
-    "signal": "watch",
-    "regime": "neutral",
-    "p": 32.2
+    "p": 83.1
   },
   {
     "code": "159845",
@@ -112,6 +104,14 @@
     "p": 57.6
   },
   {
+    "code": "512100",
+    "name": "中证1000ETF",
+    "C": 31.7,
+    "signal": "watch",
+    "regime": "neutral",
+    "p": 32.2
+  },
+  {
     "code": "512000",
     "name": "券商ETF",
     "C": 22.5,
@@ -120,20 +120,20 @@
     "p": 11.9
   },
   {
-    "code": "510230",
-    "name": "金融ETF",
-    "C": 55.9,
-    "signal": "sell",
-    "regime": "neutral",
-    "p": 91.5
-  },
-  {
     "code": "512070",
     "name": "保险ETF",
     "C": 25.4,
     "signal": "watch",
     "regime": "neutral",
     "p": 22.0
+  },
+  {
+    "code": "510230",
+    "name": "金融ETF",
+    "C": 55.9,
+    "signal": "sell",
+    "regime": "neutral",
+    "p": 91.5
   },
   {
     "code": "512900",
@@ -192,20 +192,20 @@
     "p": 89.8
   },
   {
-    "code": "561580",
-    "name": "央企红利ETF",
-    "C": 57.1,
-    "signal": "sell",
-    "regime": "neutral",
-    "p": 94.9
-  },
-  {
     "code": "515080",
     "name": "红利ETF",
     "C": 49.7,
     "signal": "watch",
     "regime": "neutral",
     "p": 76.3
+  },
+  {
+    "code": "561580",
+    "name": "央企红利ETF",
+    "C": 57.1,
+    "signal": "sell",
+    "regime": "neutral",
+    "p": 94.9
   },
   {
     "code": "515180",
@@ -232,12 +232,12 @@
     "p": 39.0
   },
   {
-    "code": "512290",
-    "name": "生物医药ETF",
-    "C": 21.8,
-    "signal": "buy",
+    "code": "512170",
+    "name": "医疗ETF",
+    "C": 51.5,
+    "signal": "sell",
     "regime": "neutral",
-    "p": 10.2
+    "p": 84.7
   },
   {
     "code": "159611",
@@ -248,12 +248,12 @@
     "p": 5.1
   },
   {
-    "code": "512170",
-    "name": "医疗ETF",
-    "C": 51.5,
-    "signal": "sell",
+    "code": "512290",
+    "name": "生物医药ETF",
+    "C": 21.8,
+    "signal": "buy",
     "regime": "neutral",
-    "p": 84.7
+    "p": 10.2
   },
   {
     "code": "561700",
@@ -312,20 +312,20 @@
     "p": 33.9
   },
   {
-    "code": "511880",
-    "name": "短融ETF",
-    "C": 53.3,
-    "signal": "sell",
-    "regime": "neutral",
-    "p": 88.1
-  },
-  {
     "code": "511270",
     "name": "城投债ETF",
     "C": 25.0,
     "signal": "watch",
     "regime": "neutral",
     "p": 20.3
+  },
+  {
+    "code": "511880",
+    "name": "短融ETF",
+    "C": 53.3,
+    "signal": "sell",
+    "regime": "neutral",
+    "p": 88.1
   },
   {
     "code": "512660",
@@ -360,6 +360,14 @@
     "p": 16.9
   },
   {
+    "code": "510330",
+    "name": "沪深300ETF",
+    "C": 20.2,
+    "signal": "buy",
+    "regime": "low",
+    "p": 3.4
+  },
+  {
     "code": "515790",
     "name": "光伏ETF",
     "C": 24.5,
@@ -374,14 +382,6 @@
     "signal": "buy",
     "regime": "neutral",
     "p": 15.3
-  },
-  {
-    "code": "510330",
-    "name": "沪深300ETF",
-    "C": 20.2,
-    "signal": "buy",
-    "regime": "low",
-    "p": 3.4
   },
   {
     "code": "516850",
@@ -400,20 +400,20 @@
     "p": 47.5
   },
   {
-    "code": "515030",
-    "name": "新能源车ETF",
-    "C": 50.2,
-    "signal": "sell",
-    "regime": "neutral",
-    "p": 81.4
-  },
-  {
     "code": "516390",
     "name": "新能源车ETF",
     "C": 40.6,
     "signal": "watch",
     "regime": "neutral",
     "p": 50.8
+  },
+  {
+    "code": "515030",
+    "name": "新能源车ETF",
+    "C": 50.2,
+    "signal": "sell",
+    "regime": "neutral",
+    "p": 81.4
   },
   {
     "code": "501057",

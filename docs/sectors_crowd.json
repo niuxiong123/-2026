@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-25",
+  "as_of": "2026-12-26",
   "source": "real",
   "M_t": 42.3,
   "generated_by": "sector_rollup.py",
@@ -11,13 +11,13 @@
       "p": 23.8,
       "regime": "neutral"
     },
-    "cons_def": {
+    "baijiu": {
       "C": 81.5,
       "signal": "sell",
       "p": 100.0,
       "regime": "high"
     },
-    "baijiu": {
+    "cons_def": {
       "C": 81.5,
       "signal": "sell",
       "p": 100.0,
@@ -32,7 +32,7 @@
     "hstech": {
       "C": 52.8,
       "signal": "watch",
-      "p": 81.0,
+      "p": 85.7,
       "regime": "neutral"
     },
     "small": {
@@ -44,7 +44,7 @@
     "fin": {
       "C": 31.4,
       "signal": "buy",
-      "p": 19.0,
+      "p": 23.8,
       "regime": "neutral"
     },
     "resource": {
