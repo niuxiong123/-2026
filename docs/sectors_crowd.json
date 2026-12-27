@@ -1,50 +1,50 @@
 {
-  "as_of": "2026-12-26",
+  "as_of": "2026-12-27",
   "source": "real",
-  "M_t": 42.3,
+  "M_t": 42.7,
   "generated_by": "sector_rollup.py",
   "note": "由 crowding_system 单 ETF 输出聚合而成（真实拥挤度）。ETF→板块映射见脚本顶部 ETF_MAP，请按你的 ETF 池校准。网页需经 http(s) 访问。",
   "sectors": {
     "semi": {
-      "C": 32.5,
+      "C": 37.6,
       "signal": "watch",
-      "p": 23.8,
+      "p": 42.9,
       "regime": "neutral"
     },
-    "baijiu": {
-      "C": 81.5,
+    "cons_def": {
+      "C": 79.5,
       "signal": "sell",
       "p": 100.0,
       "regime": "high"
     },
-    "cons_def": {
-      "C": 81.5,
+    "baijiu": {
+      "C": 79.3,
       "signal": "sell",
-      "p": 100.0,
+      "p": 95.2,
       "regime": "high"
     },
     "tech": {
-      "C": 33.5,
+      "C": 40.1,
       "signal": "watch",
-      "p": 28.6,
+      "p": 57.1,
       "regime": "neutral"
     },
     "hstech": {
-      "C": 52.8,
-      "signal": "watch",
+      "C": 55.1,
+      "signal": "sell",
       "p": 85.7,
-      "regime": "neutral"
-    },
-    "small": {
-      "C": 36.4,
-      "signal": "watch",
-      "p": 42.9,
       "regime": "neutral"
     },
     "fin": {
       "C": 31.4,
       "signal": "buy",
       "p": 23.8,
+      "regime": "neutral"
+    },
+    "small": {
+      "C": 36.4,
+      "signal": "watch",
+      "p": 33.3,
       "regime": "neutral"
     },
     "resource": {
@@ -62,13 +62,13 @@
     "dividend": {
       "C": 54.2,
       "signal": "sell",
-      "p": 90.5,
+      "p": 85.7,
       "regime": "neutral"
     },
     "med_etf": {
       "C": 36.8,
       "signal": "watch",
-      "p": 47.6,
+      "p": 38.1,
       "regime": "neutral"
     },
     "util": {
@@ -86,13 +86,13 @@
     "cash": {
       "C": 37.5,
       "signal": "watch",
-      "p": 52.4,
+      "p": 42.9,
       "regime": "neutral"
     },
     "mil": {
       "C": 35.2,
       "signal": "watch",
-      "p": 38.1,
+      "p": 28.6,
       "regime": "neutral"
     },
     "hs300": {
@@ -110,7 +110,7 @@
     "li": {
       "C": 39.0,
       "signal": "watch",
-      "p": 57.1,
+      "p": 52.4,
       "regime": "neutral"
     },
     "nev": {
