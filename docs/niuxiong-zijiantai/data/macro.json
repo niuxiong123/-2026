@@ -1,8 +1,8 @@
 {
   "data": {
     "pmi": {
-      "value": 49.4,
-      "asOf": "2026-11-01",
+      "value": 49.5,
+      "asOf": "2026-12-01",
       "src": "akshare·macro_china_pmi"
     },
     "m1_yoy": {
@@ -36,18 +36,18 @@
       "src": "基线(FRED)"
     },
     "hs300_pe": {
-      "value": 12.68,
-      "asOf": "2026-12-29",
+      "value": 12.84,
+      "asOf": "2026-12-30",
       "src": "akshare·stock_index_pe_lg"
     },
     "hs300_pe_pct": {
-      "value": 63.3,
-      "asOf": "2026-12-29",
+      "value": 65.8,
+      "asOf": "2026-12-30",
       "src": "akshare·stock_index_pe_lg·10年分位"
     },
     "hs300_pb_pct": {
-      "value": 28.3,
-      "asOf": "2026-12-29",
+      "value": 30.8,
+      "asOf": "2026-12-30",
       "src": "akshare·stock_index_pb_lg·10年分位"
     },
     "hsi_pe_pct": {
@@ -146,7 +146,7 @@
       "src": "推导(70城二手房同比)"
     }
   },
-  "generated_at": "2026-12-30 03:23:30",
+  "generated_at": "2026-12-31 03:32:42",
   "real_fields": [
     "hs300_pb_pct",
     "hs300_pe",
