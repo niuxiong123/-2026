@@ -1,5 +1,5 @@
 {
-  "as_of": "2027-01-01",
+  "as_of": "2027-01-02",
   "source": "real",
   "M_t": 42.6,
   "generated_by": "sector_rollup.py",
@@ -17,17 +17,17 @@
       "p": 95.2,
       "regime": "high"
     },
-    "cons_def": {
-      "C": 80.2,
-      "signal": "sell",
-      "p": 100.0,
-      "regime": "high"
-    },
     "tech": {
       "C": 32.2,
       "signal": "buy",
       "p": 28.6,
       "regime": "neutral"
+    },
+    "cons_def": {
+      "C": 80.2,
+      "signal": "sell",
+      "p": 100.0,
+      "regime": "high"
     },
     "hstech": {
       "C": 46.5,
